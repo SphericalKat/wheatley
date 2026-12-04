@@ -317,8 +317,8 @@ importers:
         specifier: 1.6.1
         version: 1.6.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.1)(undici@8.13.1)(ws@8.23.0)(zod@4.6.7)
       '@earendil-works/pi-schema':
-        specifier: 1.6.1
-        version: 1.6.1
+        specifier: 1.8.0
+        version: 1.8.0
       '@hono/node-server':
         specifier: 2.1.11
         version: 2.1.11(hono@4.13.23)
@@ -902,6 +902,10 @@ packages:
 
   '@earendil-works/pi-schema@1.6.1':
     resolution: {integrity: sha512-Q/6W4IiDdIQUochCuvXFpglTByNTFTuMYvMqXjcRiOnxOl/3mQYLAZpZTpBSRWiS4WgeV7NyH/8dQp6ipYZeNg==}
+    engines: {node: '>=22.19.0'}
+
+  '@earendil-works/pi-schema@1.8.0':
+    resolution: {integrity: sha512-RMqRvlbCUIhTDBd9Jlqpyr2Yn07cDncq0CGGeworZP3Ic/MvEspEnK6zbu+KtCzIO5jfVJ3JJqDFICUXOi7QYg==}
     engines: {node: '>=22.19.0'}
 
   '@earendil-works/pi-telemetry@1.6.1':
@@ -4737,6 +4741,8 @@ snapshots:
       - zod
 
   '@earendil-works/pi-schema@1.6.1': {}
+
+  '@earendil-works/pi-schema@1.8.0': {}
 
   '@earendil-works/pi-telemetry@1.6.1': {}
 
