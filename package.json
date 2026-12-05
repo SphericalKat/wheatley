@@ -18,7 +18,7 @@
     "oxlint": "^1.95.0",
     "oxlint-tsgolint": "^7.0.2008",
     "typescript": "^7.0.2",
-    "ultracite": "8.3.1",
+    "ultracite": "8.3.2",
     "vitest": "5.1.2"
   },
   "devEngines": {
