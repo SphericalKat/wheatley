@@ -19,6 +19,7 @@ import { runInit } from "./init.js";
 import type { CliIo } from "./io.js";
 import { nextLine, packageVersion, resolveHome } from "./io.js";
 import { runOnboard } from "./onboard/run.js";
+import type { OnboardResult } from "./onboard/run.js";
 import type { ClientFlags } from "./session.js";
 import { runStatus } from "./status.js";
 
@@ -202,6 +203,34 @@ const createProgram = (
   const runDoctorForHome = async (home: string): Promise<number> =>
     await runDoctor(io, { home });
 
+  const finishOnboard = async (
+    home: string,
+    result: OnboardResult
+  ): Promise<number> => {
+    if (result.exitCode !== EXIT_OK) {
+      return result.exitCode;
+    }
+
+    if (result.nextAction === "chat") {
+      return await runChat(
+        io,
+        { agent: result.agent, home, url: undefined },
+        version,
+        overrides.daemon,
+        {
+          onDoctor: async () => await runDoctorForHome(home),
+          streams: result.streams,
+        }
+      );
+    }
+
+    if (result.nextAction === "doctor") {
+      return await runDoctorForHome(home);
+    }
+
+    return EXIT_OK;
+  };
+
   program
     .command("onboard")
     .alias("setup")
@@ -244,36 +273,7 @@ const createProgram = (
         yes: options.yes,
       });
 
-      if (result.exitCode !== EXIT_OK) {
-        exit(result.exitCode);
-
-        return;
-      }
-
-      if (result.nextAction === "chat") {
-        exit(
-          await runChat(
-            io,
-            { agent: result.agent, home, url: undefined },
-            version,
-            overrides.daemon,
-            {
-              onDoctor: async () => await runDoctorForHome(home),
-              streams: result.streams,
-            }
-          )
-        );
-
-        return;
-      }
-
-      if (result.nextAction === "doctor") {
-        exit(await runDoctorForHome(home));
-
-        return;
-      }
-
-      exit(EXIT_OK);
+      exit(await finishOnboard(home, result));
     });
 
   program
@@ -283,11 +283,15 @@ const createProgram = (
     .option("--provider <name>", "The model provider of the first Agent")
     .option("--model <id>", "The model of the first Agent")
     .action(async (options: InitCommandOptions, command: Command) => {
+      const home = homeOf(command);
+
       exit(
         await runInit(io, {
           agent: options.agent,
-          home: homeOf(command),
+          home,
           model: options.model,
+          onOnboardComplete: async (result) =>
+            await finishOnboard(home, result),
           provider: options.provider,
         })
       );

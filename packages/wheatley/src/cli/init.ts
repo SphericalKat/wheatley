@@ -17,6 +17,7 @@ import { parseConfigText } from "../core/config/validate.js";
 import { AGENTS_DIR } from "../core/deployment.js";
 import type { CliIo } from "./io.js";
 import { runOnboard } from "./onboard/run.js";
+import type { OnboardResult } from "./onboard/run.js";
 
 /** The model of the first Agent when `init` gets no `--provider` and `--model`. */
 export const DEFAULT_PROVIDER = "anthropic";
@@ -31,6 +32,8 @@ export interface InitOptions {
   readonly agent: string | undefined;
   readonly provider: string | undefined;
   readonly model: string | undefined;
+  /** Handles the completed onboarding result (for example launching chat or doctor). */
+  readonly onOnboardComplete?: (result: OnboardResult) => Promise<number>;
 }
 
 /** The environment variable name that holds the API key of a provider, for example `ANTHROPIC_API_KEY`. */
@@ -82,8 +85,14 @@ export const runInit = async (
     options.provider !== undefined ||
     options.model !== undefined;
 
-  if (io.isTTY && !hasExplicitFlags) {
-    const result = await runOnboard(io, { home: options.home });
+  const streams = hasExplicitFlags ? undefined : io.terminal?.();
+
+  if (streams !== undefined) {
+    const result = await runOnboard(io, { home: options.home, streams });
+
+    if (options.onOnboardComplete !== undefined) {
+      return await options.onOnboardComplete(result);
+    }
 
     return result.exitCode;
   }

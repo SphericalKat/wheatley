@@ -1,22 +1,25 @@
 import { AgentNameSchema, decode } from "@wheatley-ai/protocol";
 import type { ThinkingLevel } from "@wheatley-ai/protocol";
 import { Box, Text } from "ink";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
+import { isLoopbackHost } from "../../core/server/control-server.js";
 import { checkPortAvailable } from "./discover.js";
-import { SelectList, StepHeader, TextPrompt } from "./widgets.js";
+import { SelectList, SpinnerLine, StepHeader, TextPrompt } from "./widgets.js";
 import type { SelectOption } from "./widgets.js";
 import type { ChannelDraft } from "./writer.js";
 
 const MIN_PORT = 1;
 const MAX_PORT = 65_535;
 const DISCORD_SNOWFLAKE = /^[0-9]{1,25}$/u;
+const TELEGRAM_CHAT_ID = /^-?\d+(?::topic:\d+)?$/u;
 
 export type AdvancedStep =
   | "adv-agent"
   | "adv-thinking"
   | "adv-instructions"
   | "adv-daemon-host"
+  | "adv-host-warn"
   | "adv-daemon-port"
   | "adv-port-warn"
   | "adv-channel"
@@ -56,11 +59,28 @@ export interface AdvancedStepProps {
   readonly onCancel: () => void;
 }
 
-const parseCsvList = (raw: string): string[] =>
-  raw
-    .split(",")
-    .map((item) => item.trim())
-    .filter((item) => item !== "");
+const parseCsvList = (raw: string): string[] => [
+  ...new Set(
+    raw
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item !== "")
+  ),
+];
+
+const validateTelegramIds = (value: string): string | undefined => {
+  const list = parseCsvList(value);
+
+  if (list.length === 0) {
+    return "Enter at least one chat ID.";
+  }
+
+  if (list.some((item) => !TELEGRAM_CHAT_ID.test(item))) {
+    return "Telegram chat IDs must be numeric (for example 123456789 or -1001234567890:topic:42).";
+  }
+
+  return undefined;
+};
 
 const validateDiscordIds = (value: string): string | undefined => {
   const list = parseCsvList(value);
@@ -245,11 +265,7 @@ const ChannelSteps = ({
             onGoTo("adv-web-search");
           }}
           placeholder="e.g. 123456789"
-          validate={(value) =>
-            parseCsvList(value).length === 0
-              ? "Enter at least one chat ID."
-              : undefined
-          }
+          validate={validateTelegramIds}
         />
       </Box>
     );
@@ -402,6 +418,8 @@ const ChannelSteps = ({
 /** Renders all Advanced Setup wizard steps (agent, thinking, daemon, channels, plugins, service). */
 export const AdvancedStepView = (props: AdvancedStepProps) => {
   const [portWarning, setPortWarning] = useState<string | undefined>();
+  const [checkingPort, setCheckingPort] = useState(false);
+  const portCheckSeq = useRef(0);
 
   const [channelInputs, setChannelInputs] = useState<ChannelInputs>(() =>
     initialChannelInputs(props.channel)
@@ -519,12 +537,66 @@ export const AdvancedStepView = (props: AdvancedStepProps) => {
           onBack={props.onBack}
           onCancel={props.onCancel}
           onSubmit={(value) => {
-            props.onDaemonHost(value.trim());
-            props.onGoTo("adv-daemon-port");
+            const trimmed = value.trim();
+
+            props.onDaemonHost(trimmed);
+
+            if (isLoopbackHost(trimmed)) {
+              props.onGoTo("adv-daemon-port");
+            } else {
+              props.onGoTo("adv-host-warn");
+            }
           }}
           validate={(value) =>
             value.trim() === "" ? "Host cannot be empty." : undefined
           }
+        />
+      </Box>
+    );
+  }
+
+  if (props.step === "adv-host-warn") {
+    return (
+      <Box key={props.step} flexDirection="column" paddingY={1}>
+        <StepHeader
+          stepLabel={props.progress}
+          subtitle="Non-loopback hosts expose the Control Server on the network."
+          title="Network bind warning"
+        />
+        <Box
+          borderColor="yellow"
+          borderStyle="round"
+          marginBottom={1}
+          paddingX={1}
+        >
+          <Text color="yellow">
+            ⚠ {props.daemonHost} is not a loopback address. Wheatley&apos;s
+            Control Server has no built-in login; only bind non-loopback behind
+            a trusted firewall or tunnel.
+          </Text>
+        </Box>
+        <SelectList<"loopback" | "keep">
+          onBack={props.onBack}
+          onCancel={props.onCancel}
+          onSelect={(choice) => {
+            if (choice === "loopback") {
+              props.onDaemonHost("127.0.0.1");
+            }
+
+            props.onGoTo("adv-daemon-port");
+          }}
+          options={[
+            {
+              badge: "Recommended",
+              badgeColor: "green",
+              label: "Use 127.0.0.1 (local only)",
+              value: "loopback",
+            },
+            {
+              label: `Keep ${props.daemonHost} anyway`,
+              value: "keep",
+            },
+          ]}
         />
       </Box>
     );
@@ -538,40 +610,71 @@ export const AdvancedStepView = (props: AdvancedStepProps) => {
           subtitle={`We will check if the port is free on ${props.daemonHost}.`}
           title="Daemon port"
         />
-        <TextPrompt
-          defaultValue={String(props.daemonPort)}
-          label="Port"
-          onBack={props.onBack}
-          onCancel={props.onCancel}
-          onSubmit={(value) => {
-            const parsed = Number(value.trim());
-
-            props.onDaemonPort(parsed);
-
-            const check = async (): Promise<void> => {
-              const result = await checkPortAvailable(props.daemonHost, parsed);
-
-              if (result.available) {
-                setPortWarning(undefined);
-                props.onGoTo("adv-channel");
-              } else {
-                setPortWarning(result.reason);
-                props.onGoTo("adv-port-warn");
+        {checkingPort ? (
+          <SpinnerLine
+            hint="Checking local TCP availability..."
+            label={`Checking ${props.daemonHost}:${props.daemonPort}`}
+          />
+        ) : (
+          <TextPrompt
+            defaultValue={String(props.daemonPort)}
+            label="Port"
+            onBack={() => {
+              portCheckSeq.current += 1;
+              setCheckingPort(false);
+              props.onBack();
+            }}
+            onCancel={() => {
+              portCheckSeq.current += 1;
+              setCheckingPort(false);
+              props.onCancel();
+            }}
+            onSubmit={(value) => {
+              if (checkingPort) {
+                return;
               }
-            };
 
-            void check();
-          }}
-          validate={(value) => {
-            const parsed = Number(value.trim());
+              const parsed = Number(value.trim());
 
-            return Number.isInteger(parsed) &&
-              parsed >= MIN_PORT &&
-              parsed <= MAX_PORT
-              ? undefined
-              : `Enter an integer between ${MIN_PORT} and ${MAX_PORT}.`;
-          }}
-        />
+              props.onDaemonPort(parsed);
+              setCheckingPort(true);
+              portCheckSeq.current += 1;
+              const currentSeq = portCheckSeq.current;
+
+              const check = async (): Promise<void> => {
+                const result = await checkPortAvailable(
+                  props.daemonHost,
+                  parsed
+                );
+
+                if (portCheckSeq.current !== currentSeq) {
+                  return;
+                }
+
+                setCheckingPort(false);
+
+                if (result.available) {
+                  setPortWarning(undefined);
+                  props.onGoTo("adv-channel");
+                } else {
+                  setPortWarning(result.reason);
+                  props.onGoTo("adv-port-warn");
+                }
+              };
+
+              void check();
+            }}
+            validate={(value) => {
+              const parsed = Number(value.trim());
+
+              return Number.isInteger(parsed) &&
+                parsed >= MIN_PORT &&
+                parsed <= MAX_PORT
+                ? undefined
+                : `Enter an integer between ${MIN_PORT} and ${MAX_PORT}.`;
+            }}
+          />
+        )}
       </Box>
     );
   }

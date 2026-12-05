@@ -1,4 +1,4 @@
-import { chmod, mkdir, stat } from "node:fs/promises";
+import { chmod, lstat, mkdir, stat } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -16,6 +16,7 @@ import {
   SECRETS_FILE_NAME,
 } from "../core/config/config-store.js";
 import { secretReferences } from "../core/config/secret-references.js";
+import type { SecretReference } from "../core/config/secret-references.js";
 import {
   FileSecretStore,
   SECRETS_FILE_MODE,
@@ -26,7 +27,7 @@ import { AGENTS_DIR } from "../core/deployment.js";
 import { errorMessage } from "../core/error-message.js";
 import { createProviderModels } from "../core/models.js";
 import { processRunner } from "../ops/command-runner.js";
-import { isDocker, isMissing, pathExists } from "../ops/paths.js";
+import { isDocker, isMissing } from "../ops/paths.js";
 import { createServiceManager } from "../ops/service.js";
 import { processIo, resolveHome } from "./io.js";
 import type { CliIo } from "./io.js";
@@ -43,7 +44,7 @@ const DEFAULT_DAEMON_HOST = "127.0.0.1";
 const DEFAULT_DAEMON_PORT = 7420;
 const LIVE_CHECK_TIMEOUT_MS = 8000;
 const SOCKET_PROBE_TIMEOUT_MS = 1500;
-const LIVE_MAX_TOKENS = 1;
+const LIVE_MAX_TOKENS = 16;
 
 const PERMISSION_MODULUS = 0o1000;
 const OCTAL_RADIX = 8;
@@ -114,7 +115,7 @@ const useColor = (io: CliIo): boolean => {
   const disabled =
     (noColor !== undefined && noColor !== "") || io.env.TERM === "dumb";
 
-  return io.isTTY && !disabled;
+  return io.stdoutIsTTY === true && !disabled;
 };
 
 const paint = (color: boolean, format: StyleFormat, text: string): string =>
@@ -204,7 +205,27 @@ const checkHomeAndSecretsPermissions = async (
   const secretsPath = path.join(home, SECRETS_FILE_NAME);
 
   try {
-    const info = await stat(secretsPath);
+    const info = await lstat(secretsPath);
+
+    if (info.isSymbolicLink()) {
+      return {
+        fixHint: `Replace the symlink at ${secretsPath} with a regular file (mode 0600).`,
+        id: "home-permissions",
+        label: "Home & secrets",
+        status: "fail",
+        summary: `${SECRETS_FILE_NAME} is a symlink (expected a regular file)`,
+      };
+    }
+
+    if (!info.isFile()) {
+      return {
+        fixHint: `Replace ${secretsPath} with a regular file (mode 0600).`,
+        id: "home-permissions",
+        label: "Home & secrets",
+        status: "fail",
+        summary: `${SECRETS_FILE_NAME} is not a regular file`,
+      };
+    }
 
     if (process.platform === "win32") {
       return {
@@ -219,7 +240,16 @@ const checkHomeAndSecretsPermissions = async (
 
     if (mode !== SECRETS_FILE_MODE) {
       if (fix) {
-        await chmod(secretsPath, SECRETS_FILE_MODE);
+        try {
+          await chmod(secretsPath, SECRETS_FILE_MODE);
+        } catch (error) {
+          return {
+            id: "home-permissions",
+            label: "Home & secrets",
+            status: "fail",
+            summary: `Cannot tighten ${SECRETS_FILE_NAME} permissions: ${errorMessage(error)}`,
+          };
+        }
 
         return {
           fixed: true,
@@ -276,7 +306,22 @@ const checkConfig = async (
   agentFilter: string | undefined
 ): Promise<ConfigCheckOutcome> => {
   const configPath = path.join(home, CONFIG_FILE_NAME);
-  const raw = await readTextIfExists(configPath);
+
+  let raw: string | undefined;
+
+  try {
+    raw = await readTextIfExists(configPath);
+  } catch (error) {
+    return {
+      result: {
+        fixHint: `Ensure ${home} is a readable directory containing ${CONFIG_FILE_NAME}.`,
+        id: "config",
+        label: "Config",
+        status: "fail",
+        summary: `Cannot read ${CONFIG_FILE_NAME} at ${configPath}: ${errorMessage(error)}`,
+      },
+    };
+  }
 
   if (raw === undefined) {
     return {
@@ -348,10 +393,59 @@ interface SecretsCheckOutcome {
   readonly missingSecrets: readonly string[];
 }
 
+const providersUsedByAgent = (
+  config: DeploymentConfig,
+  agentFilter: string
+): ReadonlySet<string> => {
+  const agentConfig = config.agents[agentFilter];
+
+  if (agentConfig === undefined) {
+    return new Set();
+  }
+
+  const providers = new Set<string>([parseModelId(agentConfig.model).provider]);
+  const consolidationModel = agentConfig.memory?.consolidation?.model;
+
+  if (consolidationModel !== undefined) {
+    providers.add(parseModelId(consolidationModel).provider);
+  }
+
+  return providers;
+};
+
+const scopedSecretReferences = (
+  config: DeploymentConfig,
+  agentFilter: string | undefined
+): ReadonlyMap<string, readonly SecretReference[]> => {
+  const all = secretReferences(config);
+
+  if (agentFilter === undefined) {
+    return all;
+  }
+
+  const agentProviders = providersUsedByAgent(config, agentFilter);
+  const filtered = new Map<string, SecretReference[]>();
+
+  for (const [name, refs] of all) {
+    const matching = refs.filter(
+      (ref) =>
+        ref.agent === agentFilter ||
+        (ref.kind === "provider" && agentProviders.has(ref.id))
+    );
+
+    if (matching.length > 0) {
+      filtered.set(name, matching);
+    }
+  }
+
+  return filtered;
+};
+
 const checkSecrets = async (
   home: string,
   config: DeploymentConfig | undefined,
-  env: CliIo["env"]
+  env: CliIo["env"],
+  agentFilter: string | undefined
 ): Promise<SecretsCheckOutcome> => {
   if (config === undefined) {
     return {
@@ -365,8 +459,20 @@ const checkSecrets = async (
     };
   }
 
+  if (agentFilter !== undefined && config.agents[agentFilter] === undefined) {
+    return {
+      missingSecrets: [],
+      result: {
+        id: "secrets",
+        label: "Secrets",
+        status: "warn",
+        summary: "No matching agents to check",
+      },
+    };
+  }
+
   const secretsPath = path.join(home, SECRETS_FILE_NAME);
-  const references = secretReferences(config);
+  const references = scopedSecretReferences(config, agentFilter);
 
   let secretStore: FileSecretStore;
 
@@ -440,6 +546,62 @@ const targetAgentsOf = (
   return Object.keys(config.agents);
 };
 
+type AgentDirState =
+  | { readonly agent: string; readonly dir: string; readonly kind: "ok" }
+  | { readonly agent: string; readonly dir: string; readonly kind: "missing" }
+  | {
+      readonly agent: string;
+      readonly dir: string;
+      readonly kind: "not-directory";
+    }
+  | {
+      readonly agent: string;
+      readonly dir: string;
+      readonly error: string;
+      readonly kind: "error";
+    };
+
+const inspectAgentDirectory = async (
+  home: string,
+  agent: string
+): Promise<AgentDirState> => {
+  const dir = path.join(home, AGENTS_DIR, agent);
+
+  try {
+    const info = await stat(dir);
+
+    if (!info.isDirectory()) {
+      return { agent, dir, kind: "not-directory" };
+    }
+
+    return { agent, dir, kind: "ok" };
+  } catch (error) {
+    if (error instanceof Error && isMissing(error)) {
+      return { agent, dir, kind: "missing" };
+    }
+
+    return { agent, dir, error: errorMessage(error), kind: "error" };
+  }
+};
+
+const createMissingAgentDirs = async (
+  missing: readonly Extract<AgentDirState, { readonly kind: "missing" }>[]
+): Promise<readonly string[]> => {
+  const failures: string[] = [];
+
+  await Promise.all(
+    missing.map(async (entry) => {
+      try {
+        await mkdir(entry.dir, { recursive: true });
+      } catch (error) {
+        failures.push(`${entry.agent} (${errorMessage(error)})`);
+      }
+    })
+  );
+
+  return failures;
+};
+
 const checkAgentDirectories = async (
   home: string,
   config: DeploymentConfig | undefined,
@@ -467,14 +629,34 @@ const checkAgentDirectories = async (
   }
 
   const checks = await Promise.all(
-    agents.map(async (agent) => ({
-      agent,
-      dir: path.join(home, AGENTS_DIR, agent),
-      exists: await pathExists(path.join(home, AGENTS_DIR, agent)),
-    }))
+    agents.map(async (agent) => await inspectAgentDirectory(home, agent))
   );
 
-  const missing = checks.filter((entry) => !entry.exists);
+  const missing = checks.filter((entry) => entry.kind === "missing");
+  const notDirs = checks.filter((entry) => entry.kind === "not-directory");
+  const fsErrors = checks.filter((entry) => entry.kind === "error");
+
+  const mkdirFailures =
+    fix && missing.length > 0 ? await createMissingAgentDirs(missing) : [];
+
+  const problems: string[] = [
+    ...notDirs.map(
+      (entry) => `${entry.agent} (${entry.dir} is not a directory)`
+    ),
+    ...fsErrors.map((entry) => `${entry.agent} (${entry.error})`),
+    ...mkdirFailures,
+  ];
+
+  if (problems.length > 0) {
+    return {
+      detail: problems.join("; "),
+      fixHint: `Ensure each path under ${path.join(home, AGENTS_DIR)} is a readable directory.`,
+      id: "agent-dirs",
+      label: "Agent dirs",
+      status: "fail",
+      summary: `Invalid agent director${problems.length === 1 ? "y" : "ies"}: ${problems.join(", ")}`,
+    };
+  }
 
   if (missing.length === 0) {
     return {
@@ -486,12 +668,6 @@ const checkAgentDirectories = async (
   }
 
   if (fix) {
-    await Promise.all(
-      missing.map(async (entry) => {
-        await mkdir(entry.dir, { recursive: true });
-      })
-    );
-
     return {
       fixed: true,
       id: "agent-dirs",
@@ -521,8 +697,44 @@ const offlineFetch: typeof globalThis.fetch = async () =>
 const placeholderSecretReader = (
   inner: SecretReader | undefined
 ): SecretReader => ({
-  get: (name) => inner?.get(name) ?? "__doctor_placeholder__",
+  get: (name) => {
+    const value = inner?.get(name);
+
+    return value === undefined || value.trim() === ""
+      ? "__doctor_placeholder__"
+      : value;
+  },
 });
+
+const nonBlankSecretReader = (inner: SecretReader): SecretReader => ({
+  get: (name) => {
+    const value = inner.get(name);
+
+    return value === undefined || value.trim() === "" ? undefined : value;
+  },
+});
+
+const scopedProviderConfig = (
+  config: DeploymentConfig,
+  providerIds: ReadonlySet<string>
+): DeploymentConfig => {
+  if (config.provider === undefined) {
+    return config;
+  }
+
+  const provider: Record<
+    string,
+    NonNullable<DeploymentConfig["provider"]>[string]
+  > = {};
+
+  for (const [id, entry] of Object.entries(config.provider)) {
+    if (providerIds.has(id)) {
+      provider[id] = entry;
+    }
+  }
+
+  return { ...config, provider };
+};
 
 const checkModels = async (
   home: string,
@@ -661,9 +873,13 @@ const checkLiveProviders = async (
   let models: Awaited<ReturnType<typeof createProviderModels>>;
 
   try {
-    models = await createProviderModels(config, secretStore, {
-      homeDir: home,
-    });
+    models = await createProviderModels(
+      scopedProviderConfig(config, new Set(resolvedModels.keys())),
+      nonBlankSecretReader(secretStore),
+      {
+        homeDir: home,
+      }
+    );
   } catch (error) {
     return {
       fixHint:
@@ -758,7 +974,14 @@ const checkLiveProviders = async (
 
 const probeUnixSocket = async (socketPath: string): Promise<boolean> => {
   const { promise, resolve } = Promise.withResolvers<boolean>();
-  const socket = createConnection(socketPath);
+
+  let socket: ReturnType<typeof createConnection>;
+
+  try {
+    socket = createConnection(socketPath);
+  } catch {
+    return false;
+  }
 
   socket.setTimeout(SOCKET_PROBE_TIMEOUT_MS);
   socket.once("connect", () => {
@@ -776,9 +999,29 @@ const probeUnixSocket = async (socketPath: string): Promise<boolean> => {
   return await promise;
 };
 
+const normalizeProbeHost = (host: string): string => {
+  if (host === "0.0.0.0") {
+    return "127.0.0.1";
+  }
+
+  if (host === "::") {
+    return "::1";
+  }
+
+  return host;
+};
+
 const probeTcpPort = async (host: string, port: number): Promise<boolean> => {
   const { promise, resolve } = Promise.withResolvers<boolean>();
-  const socket = createConnection({ host, port });
+  const targetHost = normalizeProbeHost(host);
+
+  let socket: ReturnType<typeof createConnection>;
+
+  try {
+    socket = createConnection({ host: targetHost, port });
+  } catch {
+    return false;
+  }
 
   socket.setTimeout(SOCKET_PROBE_TIMEOUT_MS);
   socket.once("connect", () => {
@@ -798,11 +1041,25 @@ const probeTcpPort = async (host: string, port: number): Promise<boolean> => {
 
 const checkDaemonAndPort = async (
   home: string,
-  config: DeploymentConfig | undefined
+  config: DeploymentConfig | undefined,
+  offline: boolean
 ): Promise<DoctorCheckResult> => {
   const socketPath = daemonSocket(home).path;
   const host = config?.daemon?.host ?? DEFAULT_DAEMON_HOST;
   const port = config?.daemon?.port ?? DEFAULT_DAEMON_PORT;
+
+  if (offline) {
+    const socketListening = await probeUnixSocket(socketPath);
+
+    return {
+      id: "daemon-port",
+      label: "Daemon & port",
+      status: "pass",
+      summary: socketListening
+        ? `Daemon is running (${socketPath}; TCP check skipped with --offline)`
+        : `Daemon is not running on ${socketPath} (TCP check skipped with --offline)`,
+    };
+  }
 
   const [socketListening, portListening] = await Promise.all([
     probeUnixSocket(socketPath),
@@ -1003,7 +1260,8 @@ export const runDoctor = async (
   const secretsOutcome = await checkSecrets(
     options.home,
     configOutcome.config,
-    io.env
+    io.env,
+    options.agent
   );
 
   const agentDirsCheck = await checkAgentDirectories(
@@ -1030,7 +1288,7 @@ export const runDoctor = async (
       io,
       offline
     ),
-    checkDaemonAndPort(options.home, configOutcome.config),
+    checkDaemonAndPort(options.home, configOutcome.config, offline),
     checkServiceStatus(io.env),
   ]);
 

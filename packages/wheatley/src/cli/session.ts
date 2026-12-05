@@ -225,8 +225,8 @@ const startEphemeralSession = async (
   if ((await readTextIfExists(configFile)) === undefined) {
     const lines = [
       `No config.yaml found in ${flags.home}.`,
-      'Run "wheatley onboard" to set up Wheatley interactively,',
-      'or "wheatley onboard --non-interactive --provider anthropic --api-key <key>" for headless setup.',
+      'Run "wheatley onboard" to set up Wheatley interactively, or for headless setup:',
+      "  ANTHROPIC_API_KEY=<key> wheatley onboard --non-interactive --provider anthropic --model claude-sonnet-5-5 --api-key-env ANTHROPIC_API_KEY",
     ];
 
     io.stderr(`${lines.join("\n")}\n`);

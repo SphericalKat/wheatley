@@ -1,4 +1,9 @@
-import { apiKeySecretName, isJsonValue } from "@wheatley-ai/protocol";
+import {
+  apiKeySecretName,
+  decode,
+  isJsonValue,
+  SecretNameSchema,
+} from "@wheatley-ai/protocol";
 import type {
   DeploymentConfig,
   JsonValue,
@@ -103,7 +108,7 @@ const frontendSecretNames = (
     type === "discord" &&
     isRecord(config) &&
     isSecretName(config.tokenSecret) &&
-    config.tokenSecret !== ""
+    decode(SecretNameSchema, config.tokenSecret).ok
   ) {
     names.push(config.tokenSecret);
   }

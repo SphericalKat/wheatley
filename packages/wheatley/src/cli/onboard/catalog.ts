@@ -121,11 +121,6 @@ const RAW_PROVIDERS: readonly ProviderChoice[] = [
         label: "Claude Sonnet 4.6",
       },
       { hint: "OpenAI GPT-5.4", id: "openai/gpt-5.4", label: "GPT-5.4" },
-      {
-        hint: "Google Gemini 2.5 Pro",
-        id: "google/gemini-2.5-pro",
-        label: "Gemini 2.5 Pro",
-      },
     ],
     description: "Multi-provider gateway (100+ models)",
     envVars: ["OPENROUTER_API_KEY"],
@@ -278,7 +273,17 @@ export const secretNameForProvider = (providerId: string): string => {
     return known.secretName;
   }
 
-  return `${providerId.toUpperCase().replaceAll(/[^A-Z0-9]/gu, "_")}_API_KEY`;
+  const normalized = providerId
+    .toUpperCase()
+    .replaceAll(/[^A-Z0-9]/gu, "_")
+    .replace(/^_+/u, "");
+
+  const safePrefix =
+    normalized === "" || /^\d/u.test(normalized)
+      ? `P_${normalized || "CUSTOM"}`
+      : normalized;
+
+  return `${safePrefix}_API_KEY`;
 };
 
 /** Returns the default recommended model ID for a provider, or `undefined` if none is curated. */

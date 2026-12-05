@@ -14,7 +14,7 @@ import { defaultProviderFromDiscovery } from "./discover.js";
 import type { EnvironmentDiscovery } from "./discover.js";
 import { AdvancedStepView } from "./steps-advanced.js";
 import type { AdvancedStep } from "./steps-advanced.js";
-import { verifyProviderModel } from "./verify.js";
+import { validateBaseUrl, verifyProviderModel } from "./verify.js";
 import type { VerifyModelResult } from "./verify.js";
 import { SelectList, SpinnerLine, StepHeader, TextPrompt } from "./widgets.js";
 import type { SelectOption } from "./widgets.js";
@@ -43,6 +43,13 @@ export interface OnboardAppProps {
   readonly discovery: EnvironmentDiscovery;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly initialFlow?: "quickstart" | "advanced";
+  readonly initialAgent?: string;
+  readonly initialProvider?: string;
+  readonly initialModel?: string;
+  readonly initialBaseUrl?: string;
+  readonly initialDaemonHost?: string;
+  readonly initialDaemonPort?: number;
+  readonly daemonRunning?: boolean;
   readonly skipVerify?: boolean;
   readonly reset?: boolean;
   readonly welcomeFirstRun?: boolean;
@@ -71,7 +78,6 @@ type WizardStep = CoreStep | AdvancedStep;
 const DEFAULT_AGENT = "default";
 const DEFAULT_DAEMON_HOST = "127.0.0.1";
 const DEFAULT_DAEMON_PORT = 7420;
-const HTTP_URL_PATTERN = /^https?:\/\/\S+$/u;
 
 const isAdvancedStep = (step: WizardStep): step is AdvancedStep =>
   step.startsWith("adv-");
@@ -107,6 +113,7 @@ const ADV_PROGRESS: Partial<Record<WizardStep, string>> = {
   "adv-daemon-port": "Step 8 of 10",
   "adv-discord-chats": "Step 9 of 10",
   "adv-discord-token": "Step 9 of 10",
+  "adv-host-warn": "Step 8 of 10",
   "adv-instructions": "Step 7 of 10",
   "adv-port-warn": "Step 8 of 10",
   "adv-service": "Step 10 of 10",
@@ -189,6 +196,7 @@ interface VerifyStepViewProps {
     result: Extract<VerifyModelResult, { ok: false }>
   ) => void;
   readonly onSkip: () => void;
+  readonly onBack?: () => void;
   readonly onCancel: () => void;
 }
 
@@ -200,26 +208,51 @@ const VerifyStepView = ({
   onSuccess,
   onFailure,
   onSkip,
+  onBack,
   onCancel,
 }: VerifyStepViewProps) => {
   const settled = useRef(false);
+  const controllerRef = useRef<AbortController | undefined>(undefined);
+
+  const callbacksRef = useRef({
+    onBack,
+    onCancel,
+    onFailure,
+    onSkip,
+    onSuccess,
+  });
+
+  callbacksRef.current = { onBack, onCancel, onFailure, onSkip, onSuccess };
 
   useInput((input, key) => {
     if (key.ctrl && input === "c") {
       settled.current = true;
-      onCancel();
+      controllerRef.current?.abort();
+      callbacksRef.current.onCancel();
+
+      return;
+    }
+
+    if (key.escape && callbacksRef.current.onBack !== undefined) {
+      settled.current = true;
+      controllerRef.current?.abort();
+      callbacksRef.current.onBack();
 
       return;
     }
 
     if (input.toLowerCase() === "s") {
       settled.current = true;
-      onSkip();
+      controllerRef.current?.abort();
+      callbacksRef.current.onSkip();
     }
   });
 
   useEffect(() => {
     settled.current = false;
+    const controller = new AbortController();
+
+    controllerRef.current = controller;
 
     const run = async (): Promise<void> => {
       const result = await verifyProviderModel({
@@ -227,6 +260,7 @@ const VerifyStepView = ({
         baseUrl,
         model,
         provider,
+        signal: controller.signal,
       });
 
       if (settled.current) {
@@ -236,9 +270,9 @@ const VerifyStepView = ({
       settled.current = true;
 
       if (result.ok) {
-        onSuccess(result.latencyMs);
+        callbacksRef.current.onSuccess(result.latencyMs);
       } else {
-        onFailure(result);
+        callbacksRef.current.onFailure(result);
       }
     };
 
@@ -246,12 +280,13 @@ const VerifyStepView = ({
 
     return () => {
       settled.current = true;
+      controller.abort();
     };
-  }, [apiKey, baseUrl, model, onFailure, onSuccess, provider]);
+  }, [apiKey, baseUrl, model, provider]);
 
   return (
     <SpinnerLine
-      hint="Press s to skip verification · Ctrl+C to cancel"
+      hint="Press s to skip · Esc back · Ctrl+C cancel"
       label={`Testing ${provider}/${model}…`}
     />
   );
@@ -306,6 +341,11 @@ const ExistingSummaryCard = ({ discovery }: ExistingSummaryCardProps) => {
       ) : (
         <Text color="yellow">
           Warning: existing config.yaml has errors ({existing.errorSummary})
+        </Text>
+      )}
+      {discovery.secretsValid ? null : (
+        <Text color="yellow">
+          Warning: existing secrets.yaml has errors ({discovery.secretsError})
         </Text>
       )}
     </Box>
@@ -442,6 +482,7 @@ interface ApiKeyChoiceStepProps {
   readonly discovery: EnvironmentDiscovery;
   readonly progress: string | undefined;
   readonly providerId: string;
+  readonly reset: boolean;
   readonly onBack: () => void;
   readonly onCancel: () => void;
   readonly onEnterNew: () => void;
@@ -456,6 +497,7 @@ const ApiKeyChoiceStep = ({
   discovery,
   progress,
   providerId,
+  reset,
   onBack,
   onCancel,
   onEnterNew,
@@ -526,7 +568,12 @@ const ApiKeyChoiceStep = ({
           } else if (choice === "env-only") {
             onUseKey(cred?.envValue, envVar, false);
           } else {
-            onUseKey(discovery.readSecret(fileSecret), fileSecret, false);
+            onUseKey(
+              discovery.readFileSecret(fileSecret) ??
+                discovery.readSecret(fileSecret),
+              fileSecret,
+              reset
+            );
           }
         }}
         options={options}
@@ -545,6 +592,8 @@ interface DoneStepProps {
   readonly channel: ChannelDraft | undefined;
   readonly enableWebSearch: boolean;
   readonly serviceMessage: string | undefined;
+  readonly serviceError: string | undefined;
+  readonly daemonRunning: boolean;
   readonly onFinish: (outcome: OnboardAppOutcome) => void;
   readonly onCancel: () => void;
 }
@@ -559,6 +608,8 @@ const DoneStep = ({
   channel,
   enableWebSearch,
   serviceMessage,
+  serviceError,
+  daemonRunning,
   onFinish,
   onCancel,
 }: DoneStepProps) => (
@@ -587,7 +638,10 @@ const DoneStep = ({
         Config: {writeResult?.configFile ?? discovery.configFile}
       </Text>
       <Text dimColor>
-        Secrets: {writeResult?.secretsFile ?? discovery.secretsFile} (0600)
+        Secrets: {writeResult?.secretsFile ?? discovery.secretsFile}
+        {writeResult?.secretsModeOk === false
+          ? " (check permissions with `wheatley doctor --fix`)"
+          : " (0600)"}
       </Text>
       {writeResult !== undefined && writeResult.savedSecrets.length > 0 ? (
         <Text>
@@ -608,6 +662,18 @@ const DoneStep = ({
       {serviceMessage === undefined ? null : (
         <Text color="green">{serviceMessage}</Text>
       )}
+      {serviceError === undefined ? null : (
+        <Text color="yellow">
+          ⚠ Config saved, but service install failed: {serviceError} (retry with
+          `wheatley service install`)
+        </Text>
+      )}
+      {daemonRunning ? (
+        <Text color="yellow">
+          ⚠ A Wheatley daemon is already running. Restart it to load your
+          updated config and secrets.
+        </Text>
+      ) : null}
       <Box flexDirection="column" marginTop={1}>
         <Text dimColor>Useful commands:</Text>
         <Text dimColor>{"  wheatley         · Start interactive chat"}</Text>
@@ -668,13 +734,8 @@ const DoneStep = ({
   </Box>
 );
 
-const validateHttpUrl = (value: string): string | undefined => {
-  if (!HTTP_URL_PATTERN.test(value.trim())) {
-    return "Enter a valid http:// or https:// URL.";
-  }
-
-  return undefined;
-};
+const validateHttpUrl = (value: string): string | undefined =>
+  validateBaseUrl(value);
 
 interface CoreStepViewProps {
   readonly step: CoreStep;
@@ -696,7 +757,10 @@ interface CoreStepViewProps {
   readonly agentName: string;
   readonly channel: ChannelDraft | undefined;
   readonly enableWebSearch: boolean;
+  readonly reset: boolean;
   readonly serviceMessage: string | undefined;
+  readonly serviceError: string | undefined;
+  readonly daemonRunning: boolean;
   readonly onReset: (value: boolean) => void;
   readonly onFlow: (value: "quickstart" | "advanced") => void;
   readonly onProvider: (value: string) => void;
@@ -733,6 +797,7 @@ const CORE_STEP_RENDERERS: Readonly<
       onUseKey={props.onProceedToVerifyOrNext}
       progress={props.progress}
       providerId={props.providerId}
+      reset={props.reset}
     />
   ),
   "api-key-input": (props) => {
@@ -828,63 +893,74 @@ const CORE_STEP_RENDERERS: Readonly<
     <DoneStep
       agentName={props.agentName}
       channel={props.channel}
+      daemonRunning={props.daemonRunning}
       discovery={props.discovery}
       enableWebSearch={props.enableWebSearch}
       modelId={props.modelId}
       onCancel={props.onCancel}
       onFinish={props.onFinish}
       providerId={props.providerId}
+      serviceError={props.serviceError}
       serviceMessage={props.serviceMessage}
       verifyLatencyMs={props.verifyLatencyMs}
       writeResult={props.writeResult}
     />
   ),
-  existing: (props) => (
-    <Box flexDirection="column" paddingY={1}>
-      <StepHeader
-        subtitle="An existing Wheatley configuration was detected."
-        title="Welcome back to Wheatley"
-      />
-      <ExistingSummaryCard discovery={props.discovery} />
-      <SelectList<"modify" | "keep" | "reset">
-        onCancel={props.onCancel}
-        onSelect={(choice) => {
-          if (choice === "keep") {
-            props.onFinish({
-              agent: props.existingAgentName,
-              kind: "kept",
-            });
-          } else if (choice === "reset") {
-            props.onGoTo("reset-confirm");
-          } else {
-            props.onReset(false);
-            props.onGoTo(
-              props.initialFlow === undefined ? "speed" : "provider"
-            );
-          }
-        }}
-        options={[
-          {
-            description:
-              "Update provider, model, or options while keeping other settings",
-            label: "Modify settings",
-            value: "modify",
-          },
-          {
-            description: "Leave config.yaml and secrets.yaml untouched",
-            label: "Keep current config",
-            value: "keep",
-          },
-          {
-            description:
-              "Replace config.yaml and secrets.yaml with a clean setup",
-            label: "Reset and start fresh",
-            value: "reset",
-          },
-        ]}
-      />
-    </Box>
-  ),
+  existing: (props) => {
+    const canModify = props.discovery.existing?.valid === true;
+
+    const options: SelectOption<"modify" | "keep" | "reset">[] = [
+      ...(canModify
+        ? [
+            {
+              description:
+                "Update provider, model, or options while keeping other settings",
+              label: "Modify settings",
+              value: "modify" as const,
+            },
+          ]
+        : []),
+      {
+        description: "Leave config.yaml and secrets.yaml untouched",
+        label: "Keep current config",
+        value: "keep",
+      },
+      {
+        description: "Replace config.yaml and secrets.yaml with a clean setup",
+        label: "Reset and start fresh",
+        value: "reset",
+      },
+    ];
+
+    return (
+      <Box flexDirection="column" paddingY={1}>
+        <StepHeader
+          subtitle="An existing Wheatley configuration was detected."
+          title="Welcome back to Wheatley"
+        />
+        <ExistingSummaryCard discovery={props.discovery} />
+        <SelectList<"modify" | "keep" | "reset">
+          onCancel={props.onCancel}
+          onSelect={(choice) => {
+            if (choice === "keep") {
+              props.onFinish({
+                agent: props.existingAgentName,
+                kind: "kept",
+              });
+            } else if (choice === "reset") {
+              props.onGoTo("reset-confirm");
+            } else {
+              props.onReset(false);
+              props.onGoTo(
+                props.initialFlow === undefined ? "speed" : "provider"
+              );
+            }
+          }}
+          options={options}
+        />
+      </Box>
+    );
+  },
   model: (props) => (
     <ModelStep
       discovery={props.discovery}
@@ -910,8 +986,15 @@ const CORE_STEP_RENDERERS: Readonly<
         if (chosen === "custom") {
           props.onGoTo("custom-base-url");
         } else {
+          const existingBaseUrl = props.reset
+            ? undefined
+            : props.discovery.existing?.config?.provider?.[chosen]?.options
+                ?.baseURL;
+
           props.onBaseUrl(
-            chosen === "ollama" ? OLLAMA_DEFAULT_BASE_URL : undefined
+            chosen === "ollama"
+              ? (existingBaseUrl ?? OLLAMA_DEFAULT_BASE_URL)
+              : existingBaseUrl
           );
           props.onGoTo("model");
         }
@@ -1002,6 +1085,7 @@ const CORE_STEP_RENDERERS: Readonly<
         apiKey={props.apiKeyValue}
         baseUrl={props.baseUrl}
         model={props.modelId}
+        onBack={props.canGoBack ? props.onBack : undefined}
         onCancel={props.onCancel}
         onFailure={(result) => {
           props.onVerifyError(result);
@@ -1009,12 +1093,12 @@ const CORE_STEP_RENDERERS: Readonly<
         }}
         onSkip={() => {
           props.onVerifyLatency(undefined);
-          props.onGoTo(props.afterVerifyStep());
+          props.onStep(props.afterVerifyStep());
         }}
         onSuccess={(latencyMs) => {
           props.onVerifyLatency(latencyMs);
           props.onVerifyError(undefined);
-          props.onGoTo(props.afterVerifyStep());
+          props.onStep(props.afterVerifyStep());
         }}
         provider={props.providerId}
       />
@@ -1119,11 +1203,52 @@ const CORE_STEP_RENDERERS: Readonly<
 const CoreStepView = (props: CoreStepViewProps) =>
   CORE_STEP_RENDERERS[props.step](props);
 
+const computeInitialDefaults = (props: {
+  readonly discovery: EnvironmentDiscovery;
+  readonly initialReset: boolean;
+  readonly initialAgent?: string;
+  readonly initialDaemonHost?: string;
+  readonly initialDaemonPort?: number;
+}) => {
+  const existingAgentName =
+    props.discovery.existing?.primaryAgent ?? DEFAULT_AGENT;
+
+  const existingAgentCfg = props.initialReset
+    ? undefined
+    : props.discovery.existing?.config?.agents[existingAgentName];
+
+  return {
+    agentName:
+      props.initialAgent ??
+      (props.initialReset ? DEFAULT_AGENT : existingAgentName),
+    daemonHost:
+      props.initialDaemonHost ??
+      (props.initialReset
+        ? DEFAULT_DAEMON_HOST
+        : (props.discovery.existing?.daemonHost ?? DEFAULT_DAEMON_HOST)),
+    daemonPort:
+      props.initialDaemonPort ??
+      (props.initialReset
+        ? DEFAULT_DAEMON_PORT
+        : (props.discovery.existing?.daemonPort ?? DEFAULT_DAEMON_PORT)),
+    existingAgentName,
+    instructions: existingAgentCfg?.instructions ?? "",
+    thinking: existingAgentCfg?.thinking,
+  };
+};
+
 /** Interactive Ink onboarding wizard for `wheatley onboard`. */
 export const OnboardApp = ({
   discovery,
   env,
   initialFlow,
+  initialAgent,
+  initialProvider,
+  initialModel,
+  initialBaseUrl,
+  initialDaemonHost,
+  initialDaemonPort,
+  daemonRunning = false,
   skipVerify = false,
   reset: initialReset = false,
   welcomeFirstRun = false,
@@ -1131,6 +1256,14 @@ export const OnboardApp = ({
   onComplete,
 }: OnboardAppProps) => {
   const { exit } = useApp();
+
+  const defaults = computeInitialDefaults({
+    discovery,
+    initialAgent,
+    initialDaemonHost,
+    initialDaemonPort,
+    initialReset,
+  });
 
   const [step, setStep] = useState<WizardStep>(() =>
     initialStepOf(discovery.existing !== undefined, initialReset, initialFlow)
@@ -1144,12 +1277,12 @@ export const OnboardApp = ({
 
   const [reset, setReset] = useState(initialReset);
 
-  const [providerId, setProviderId] = useState(() =>
-    defaultProviderFromDiscovery(discovery)
+  const [providerId, setProviderId] = useState(
+    () => initialProvider ?? defaultProviderFromDiscovery(discovery)
   );
 
-  const [baseUrl, setBaseUrl] = useState<string | undefined>();
-  const [modelId, setModelId] = useState<string>("");
+  const [baseUrl, setBaseUrl] = useState<string | undefined>(initialBaseUrl);
+  const [modelId, setModelId] = useState<string>(initialModel ?? "");
   const [secretName, setSecretName] = useState<string | undefined>();
   const [apiKeyValue, setApiKeyValue] = useState<string | undefined>();
   const [saveApiKey, setSaveApiKey] = useState(true);
@@ -1160,39 +1293,47 @@ export const OnboardApp = ({
 
   const [verifyLatencyMs, setVerifyLatencyMs] = useState<number | undefined>();
 
-  const existingAgentName = discovery.existing?.primaryAgent ?? DEFAULT_AGENT;
-
-  const existingAgentCfg =
-    discovery.existing?.config?.agents[existingAgentName];
-
-  const [agentName, setAgentName] = useState(existingAgentName);
+  const { existingAgentName } = defaults;
+  const [agentName, setAgentName] = useState(defaults.agentName);
 
   const [thinking, setThinking] = useState<ThinkingLevel | undefined>(
-    existingAgentCfg?.thinking
+    defaults.thinking
   );
 
   const [instructions, setInstructions] = useState<string>(
-    existingAgentCfg?.instructions ?? ""
+    defaults.instructions
   );
 
-  const [daemonHost, setDaemonHost] = useState(
-    discovery.existing?.daemonHost ?? DEFAULT_DAEMON_HOST
-  );
-
-  const [daemonPort, setDaemonPort] = useState(
-    discovery.existing?.daemonPort ?? DEFAULT_DAEMON_PORT
-  );
+  const [daemonHost, setDaemonHost] = useState(defaults.daemonHost);
+  const [daemonPort, setDaemonPort] = useState(defaults.daemonPort);
 
   const [channel, setChannel] = useState<ChannelDraft | undefined>();
   const [enableWebSearch, setEnableWebSearch] = useState(false);
   const [shouldInstallService, setShouldInstallService] = useState(false);
   const [serviceMessage, setServiceMessage] = useState<string | undefined>();
+  const [serviceError, setServiceError] = useState<string | undefined>();
 
   const [writeResult, setWriteResult] = useState<
     WriteOnboardingResult | undefined
   >();
 
   const [writeError, setWriteError] = useState<string | undefined>();
+
+  const handleReset = (nextReset: boolean): void => {
+    setReset(nextReset);
+
+    if (nextReset) {
+      setAgentName(initialAgent ?? DEFAULT_AGENT);
+      setThinking(undefined);
+      setInstructions("");
+      setDaemonHost(initialDaemonHost ?? DEFAULT_DAEMON_HOST);
+      setDaemonPort(initialDaemonPort ?? DEFAULT_DAEMON_PORT);
+      setChannel(undefined);
+      setEnableWebSearch(false);
+      setShouldInstallService(false);
+      setBaseUrl(initialBaseUrl);
+    }
+  };
 
   const finish = (outcome: OnboardAppOutcome): void => {
     onComplete(outcome);
@@ -1263,6 +1404,8 @@ export const OnboardApp = ({
       };
     }
 
+    const isAdvanced = flow === "advanced";
+
     const draft: OnboardingDraft = {
       agent: agentName,
       api:
@@ -1271,42 +1414,57 @@ export const OnboardApp = ({
           : undefined,
       apiKeyToSave: saveApiKey ? apiKeyValue : undefined,
       baseUrl,
-      channel,
-      daemonHost: flow === "advanced" ? daemonHost : undefined,
-      daemonPort: flow === "advanced" ? daemonPort : undefined,
-      enableWebSearch,
-      instructions: flow === "advanced" ? instructions : undefined,
+      channel: isAdvanced ? channel : undefined,
+      daemonHost: isAdvanced ? daemonHost : initialDaemonHost,
+      daemonPort: isAdvanced ? daemonPort : initialDaemonPort,
+      enableWebSearch: isAdvanced && enableWebSearch,
+      instructions: isAdvanced ? instructions : undefined,
       model: modelId,
       provider: providerId,
       reset,
       secretName,
-      thinking: flow === "advanced" ? thinking : undefined,
+      thinking: isAdvanced ? thinking : undefined,
     };
 
     const run = async (): Promise<void> => {
+      let result: WriteOnboardingResult;
+
       try {
-        const result = await writeOnboardingFiles(
+        result = await writeOnboardingFiles(
           discovery.home,
           env,
           discovery.existing?.config,
-          draft
+          draft,
+          {
+            existingInvalid: discovery.existing?.valid === false,
+            existingRawConfig: discovery.existing?.rawConfig,
+          }
         );
-
-        const installedNote =
-          shouldInstallService && installService !== undefined
-            ? await installService()
-            : undefined;
-
-        if (!cancelled) {
-          setServiceMessage(installedNote);
-          setWriteResult(result);
-          setStep("done");
-        }
       } catch (error) {
         if (!cancelled) {
           setWriteError(errorMessage(error));
           setStep("write-error");
         }
+
+        return;
+      }
+
+      let installedNote: string | undefined;
+      let installErr: string | undefined;
+
+      if (isAdvanced && shouldInstallService && installService !== undefined) {
+        try {
+          installedNote = await installService();
+        } catch (error) {
+          installErr = errorMessage(error);
+        }
+      }
+
+      if (!cancelled) {
+        setServiceMessage(installedNote);
+        setServiceError(installErr);
+        setWriteResult(result);
+        setStep("done");
       }
     };
 
@@ -1323,10 +1481,14 @@ export const OnboardApp = ({
     daemonHost,
     daemonPort,
     discovery.existing?.config,
+    discovery.existing?.rawConfig,
+    discovery.existing?.valid,
     discovery.home,
     enableWebSearch,
     env,
     flow,
+    initialDaemonHost,
+    initialDaemonPort,
     installService,
     instructions,
     modelId,
@@ -1379,9 +1541,10 @@ export const OnboardApp = ({
       apiKeyValue={apiKeyValue}
       baseUrl={baseUrl}
       canGoBack={canGoBack}
-      channel={channel}
+      channel={flow === "advanced" ? channel : undefined}
+      daemonRunning={daemonRunning}
       discovery={discovery}
-      enableWebSearch={enableWebSearch}
+      enableWebSearch={flow === "advanced" && enableWebSearch}
       existingAgentName={existingAgentName}
       initialFlow={initialFlow}
       modelId={modelId}
@@ -1394,13 +1557,15 @@ export const OnboardApp = ({
       onProceedFromModel={proceedFromModel}
       onProceedToVerifyOrNext={proceedToVerifyOrNext}
       onProvider={setProviderId}
-      onReset={setReset}
+      onReset={handleReset}
       onStep={setStep}
       onVerifyError={setVerifyError}
       onVerifyLatency={setVerifyLatencyMs}
       progress={progress}
       providerId={providerId}
+      reset={reset}
       secretName={secretName}
+      serviceError={serviceError}
       serviceMessage={serviceMessage}
       step={step}
       verifyError={verifyError}

@@ -1,7 +1,8 @@
-import { mkdir } from "node:fs/promises";
+import { chmod, lstat, mkdir } from "node:fs/promises";
 import path from "node:path";
 
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
+import { decode, isJsonValue, SecretNameSchema } from "@wheatley-ai/protocol";
 import type {
   AgentConfig,
   DaemonConfig,
@@ -13,7 +14,8 @@ import type {
   ProviderOptions,
   ThinkingLevel,
 } from "@wheatley-ai/protocol";
-import { Document, stringify } from "yaml";
+import { Type } from "typebox";
+import { Document, parseDocument, stringify } from "yaml";
 
 import {
   readTextIfExists,
@@ -29,6 +31,7 @@ import {
   SECRETS_FILE_MODE,
 } from "../../core/config/secret-store.js";
 import { parseConfigText } from "../../core/config/validate.js";
+import { patchDocument } from "../../core/config/yaml-patch.js";
 import { AGENTS_DIR } from "../../core/deployment.js";
 import { OLLAMA_DEFAULT_BASE_URL, secretNameForProvider } from "./catalog.js";
 
@@ -90,12 +93,19 @@ export interface OnboardingOutput {
   readonly secretsToSave: Readonly<Record<string, string>>;
 }
 
+/** Metadata about the existing on-disk config observed at discovery time. */
+export interface WriteOnboardingMeta {
+  readonly existingInvalid?: boolean;
+  readonly existingRawConfig?: string;
+}
+
 /** Result of writing onboarding files to disk. */
 export interface WriteOnboardingResult {
   readonly configFile: string;
   readonly secretsFile: string;
   readonly savedSecrets: readonly string[];
   readonly config: DeploymentConfig;
+  readonly secretsModeOk: boolean;
 }
 
 interface ChannelBindingOutput {
@@ -117,53 +127,138 @@ const upsertFrontend = (
   return next;
 };
 
-const buildChannelBinding = (channel: ChannelDraft): ChannelBindingOutput => {
+const SecretObjectRefSchema = Type.Object({ secret: SecretNameSchema });
+
+const ExistingChannelSecretsSchema = Type.Object({
+  appToken: Type.Optional(SecretObjectRefSchema),
+  botToken: Type.Optional(SecretObjectRefSchema),
+  tokenSecret: Type.Optional(SecretNameSchema),
+});
+
+const channelSecretName = (
+  agent: string,
+  baseName: string,
+  existingBinding: FrontendBindingConfig | undefined,
+  field: "appToken" | "botToken" | "tokenSecret"
+): string => {
+  if (existingBinding !== undefined && isJsonValue(existingBinding.config)) {
+    const parsed = decode(ExistingChannelSecretsSchema, existingBinding.config);
+
+    if (parsed.ok) {
+      if (field === "tokenSecret" && parsed.value.tokenSecret !== undefined) {
+        return parsed.value.tokenSecret;
+      }
+
+      if (field === "botToken" && parsed.value.botToken !== undefined) {
+        return parsed.value.botToken.secret;
+      }
+
+      if (field === "appToken" && parsed.value.appToken !== undefined) {
+        return parsed.value.appToken.secret;
+      }
+    }
+  }
+
+  if (agent === "default") {
+    return baseName;
+  }
+
+  const normalized = agent
+    .toUpperCase()
+    .replaceAll(/[^A-Z0-9]/gu, "_")
+    .replace(/^_+/u, "");
+
+  const safePrefix =
+    normalized === "" || /^\d/u.test(normalized)
+      ? `AGENT_${normalized || "CUSTOM"}`
+      : normalized;
+
+  return `${safePrefix}_${baseName}`;
+};
+
+const buildChannelBinding = (
+  agent: string,
+  channel: ChannelDraft,
+  existingFrontends: readonly FrontendBindingConfig[] | undefined
+): ChannelBindingOutput => {
+  const existingBinding = existingFrontends?.find(
+    (item) => item.id === channel.type
+  );
+
   if (channel.type === "telegram") {
+    const botSecret = channelSecretName(
+      agent,
+      "TELEGRAM_BOT_TOKEN",
+      existingBinding,
+      "botToken"
+    );
+
     return {
       binding: {
         config: {
           allowedChatIds: [...channel.allowedChatIds],
-          botToken: { secret: "TELEGRAM_BOT_TOKEN" },
+          botToken: { secret: botSecret },
         },
         id: "telegram",
         type: "telegram",
       },
       secrets: {
-        TELEGRAM_BOT_TOKEN: channel.botToken,
+        [botSecret]: channel.botToken,
       },
     };
   }
 
   if (channel.type === "slack") {
+    const botSecret = channelSecretName(
+      agent,
+      "SLACK_BOT_TOKEN",
+      existingBinding,
+      "botToken"
+    );
+
+    const appSecret = channelSecretName(
+      agent,
+      "SLACK_APP_TOKEN",
+      existingBinding,
+      "appToken"
+    );
+
     return {
       binding: {
         config: {
           allowedChatIds: [...channel.allowedChatIds],
-          appToken: { secret: "SLACK_APP_TOKEN" },
-          botToken: { secret: "SLACK_BOT_TOKEN" },
+          appToken: { secret: appSecret },
+          botToken: { secret: botSecret },
           transport: "socket",
         },
         id: "slack",
         type: "slack",
       },
       secrets: {
-        SLACK_APP_TOKEN: channel.appToken,
-        SLACK_BOT_TOKEN: channel.botToken,
+        [appSecret]: channel.appToken,
+        [botSecret]: channel.botToken,
       },
     };
   }
+
+  const discordSecret = channelSecretName(
+    agent,
+    "DISCORD_BOT_TOKEN",
+    existingBinding,
+    "tokenSecret"
+  );
 
   return {
     binding: {
       config: {
         allowedChatIds: [...channel.allowedChatIds],
-        tokenSecret: "DISCORD_BOT_TOKEN",
+        tokenSecret: discordSecret,
       },
       id: "discord",
       type: "discord",
     },
     secrets: {
-      DISCORD_BOT_TOKEN: channel.botToken,
+      [discordSecret]: channel.botToken,
     },
   };
 };
@@ -224,7 +319,9 @@ const buildProviderEntry = (
 
   const nextOptions: ProviderOptions = { ...existingProvider?.options };
 
-  if (draft.secretName !== undefined) {
+  if (draft.secretName === undefined) {
+    delete nextOptions.apiKey;
+  } else {
     nextOptions.apiKey = `{env:${draft.secretName}}`;
   }
 
@@ -358,7 +455,11 @@ export const buildOnboardingOutput = (
   let frontends = existingAgent?.frontends;
 
   if (draft.channel !== undefined) {
-    const channelOutput = buildChannelBinding(draft.channel);
+    const channelOutput = buildChannelBinding(
+      draft.agent,
+      draft.channel,
+      frontends
+    );
 
     frontends = upsertFrontend(frontends, channelOutput.binding);
     Object.assign(secretsToSave, channelOutput.secrets);
@@ -396,8 +497,49 @@ export const buildOnboardingOutput = (
   return { config, secretsToSave };
 };
 
-const renderConfigYaml = (config: DeploymentConfig): string =>
-  `${CONFIG_HEADER}\n${stringify(config)}`;
+const PERM_MODULO = 0o1000;
+
+const renderConfigYaml = (
+  config: DeploymentConfig,
+  existingRawConfig: string | undefined,
+  reset: boolean
+): string => {
+  if (!reset && existingRawConfig !== undefined && isJsonValue(config)) {
+    const doc = parseDocument(existingRawConfig);
+
+    if (doc.errors.length === 0) {
+      patchDocument(doc, config);
+
+      return doc.toString();
+    }
+  }
+
+  return `${CONFIG_HEADER}\n${stringify(config)}`;
+};
+
+const ensureSecretsFileMode = async (secretsFile: string): Promise<boolean> => {
+  if (process.platform === "win32") {
+    return true;
+  }
+
+  try {
+    const info = await lstat(secretsFile);
+
+    if (!info.isFile()) {
+      return false;
+    }
+
+    const mode = info.mode % PERM_MODULO;
+
+    if (mode !== SECRETS_FILE_MODE) {
+      await chmod(secretsFile, SECRETS_FILE_MODE);
+    }
+
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 const renderFreshSecretsYaml = (
   secretsToSave: Readonly<Record<string, string>>,
@@ -420,19 +562,43 @@ const renderFreshSecretsYaml = (
 };
 
 /**
- * Validates the generated config against `DeploymentConfigSchema`, then atomically writes `config.yaml`,
- * updates or creates `secrets.yaml` (`0600`), and creates the Agent folder.
+ * Validates the generated config against `DeploymentConfigSchema`, then atomically writes `secrets.yaml` (`0600`)
+ * and `config.yaml` (`0644`), rolling back `secrets.yaml` if the second write fails.
  */
 export const writeOnboardingFiles = async (
   home: string,
   env: Readonly<Record<string, string | undefined>>,
   existing: DeploymentConfig | undefined,
-  draft: OnboardingDraft
+  draft: OnboardingDraft,
+  meta: WriteOnboardingMeta = {}
 ): Promise<WriteOnboardingResult> => {
+  if (!draft.reset && meta.existingInvalid === true) {
+    throw new Error(
+      "Refusing to overwrite an invalid config.yaml without Reset. Fix config.yaml manually or run with --reset."
+    );
+  }
+
   const configFile = path.join(home, CONFIG_FILE_NAME);
   const secretsFile = path.join(home, SECRETS_FILE_NAME);
+
+  if (!draft.reset && meta.existingRawConfig !== undefined) {
+    const currentRaw = await readTextIfExists(configFile);
+
+    if (currentRaw !== meta.existingRawConfig) {
+      throw new Error(
+        "config.yaml changed while onboarding was open. Re-run `wheatley onboard` to reload the latest file."
+      );
+    }
+  }
+
   const { config, secretsToSave } = buildOnboardingOutput(existing, draft);
-  const yamlText = renderConfigYaml(config);
+
+  const yamlText = renderConfigYaml(
+    config,
+    meta.existingRawConfig,
+    draft.reset
+  );
+
   const parsed = parseConfigText(yamlText);
 
   if (!parsed.ok) {
@@ -443,10 +609,21 @@ export const writeOnboardingFiles = async (
     throw new Error(`Generated config.yaml failed validation: ${details}`);
   }
 
-  await mkdir(path.join(home, AGENTS_DIR, draft.agent), { recursive: true });
-  await writeFileAtomic(configFile, yamlText, CONFIG_FILE_MODE);
-
   const savedSecrets = Object.keys(secretsToSave);
+  const priorSecretsRaw = await readTextIfExists(secretsFile);
+
+  // Pre-open FileSecretStore before mutating anything so invalid secrets.yaml fails cleanly without partial writes.
+  let secretStore: FileSecretStore | undefined;
+
+  if (!draft.reset && savedSecrets.length > 0) {
+    secretStore = await FileSecretStore.open({
+      env,
+      file: secretsFile,
+      references: () => new Map(),
+    });
+  }
+
+  await mkdir(path.join(home, AGENTS_DIR, draft.agent), { recursive: true });
 
   if (draft.reset) {
     const freshSecrets = renderFreshSecretsYaml(
@@ -455,27 +632,38 @@ export const writeOnboardingFiles = async (
     );
 
     await writeFileAtomic(secretsFile, freshSecrets, SECRETS_FILE_MODE);
-  } else if (savedSecrets.length > 0) {
-    const store = await FileSecretStore.open({
-      env,
-      file: secretsFile,
-      references: () => new Map(),
-    });
-
+  } else if (secretStore !== undefined) {
     for (const [name, value] of Object.entries(secretsToSave)) {
       // oxlint-disable-next-line no-await-in-loop -- FileSecretStore serializes writes to secrets.yaml.
-      await store.set(name, value);
+      await secretStore.set(name, value);
     }
-  } else if ((await readTextIfExists(secretsFile)) === undefined) {
+  } else if (priorSecretsRaw === undefined) {
     const template = renderFreshSecretsYaml({}, draft.secretName);
 
     await writeFileAtomic(secretsFile, template, SECRETS_FILE_MODE);
   }
+
+  try {
+    await writeFileAtomic(configFile, yamlText, CONFIG_FILE_MODE);
+  } catch (error) {
+    if (priorSecretsRaw !== undefined) {
+      try {
+        await writeFileAtomic(secretsFile, priorSecretsRaw, SECRETS_FILE_MODE);
+      } catch {
+        // Best-effort rollback of secrets.yaml; rethrow the primary config write error.
+      }
+    }
+
+    throw error;
+  }
+
+  const secretsModeOk = await ensureSecretsFileMode(secretsFile);
 
   return {
     config: parsed.config,
     configFile,
     savedSecrets,
     secretsFile,
+    secretsModeOk,
   };
 };

@@ -12,6 +12,7 @@ import {
 } from "../../core/config/config-store.js";
 import { FileSecretStore } from "../../core/config/secret-store.js";
 import { parseConfigText } from "../../core/config/validate.js";
+import { errorMessage } from "../../core/error-message.js";
 import { getProviderCatalog, OLLAMA_TAGS_URL } from "./catalog.js";
 
 const OLLAMA_PROBE_TIMEOUT_MS = 800;
@@ -39,6 +40,7 @@ export interface OllamaDiscovery {
 /** Summary of an existing `config.yaml` for idempotent re-runs. */
 export interface ExistingSetup {
   readonly configFile: string;
+  readonly rawConfig: string;
   readonly valid: boolean;
   readonly config: DeploymentConfig | undefined;
   readonly primaryAgent: string | undefined;
@@ -57,11 +59,15 @@ export interface EnvironmentDiscovery {
   readonly configFile: string;
   readonly secretsFile: string;
   readonly existing: ExistingSetup | undefined;
+  readonly secretsValid: boolean;
+  readonly secretsError: string | undefined;
   readonly fileSecretNames: ReadonlySet<string>;
   readonly credentials: ReadonlyMap<string, DiscoveredCredential>;
   readonly ollama: OllamaDiscovery;
   /** Reads a secret value from env or `secrets.yaml` (used only for live verification). */
   readonly readSecret: (name: string) => string | undefined;
+  /** Reads a secret value specifically from `secrets.yaml` (ignoring env vars). */
+  readonly readFileSecret: (name: string) => string | undefined;
 }
 
 /** Result of checking whether a TCP host:port is free to bind. */
@@ -113,33 +119,66 @@ const probeOllama = async (
   }
 };
 
+const nonEmptyEnv = (
+  env: Readonly<Record<string, string | undefined>>,
+  name: string
+): string | undefined => {
+  const value = env[name]?.trim();
+
+  return value !== undefined && value !== "" ? value : undefined;
+};
+
+const noFileSecret = (): string | undefined => undefined;
+
 const loadFileSecrets = async (
   secretsFile: string,
   env: Readonly<Record<string, string | undefined>>
 ): Promise<{
+  readonly valid: boolean;
+  readonly error: string | undefined;
   readonly names: ReadonlySet<string>;
   readonly read: (name: string) => string | undefined;
+  readonly readFile: (name: string) => string | undefined;
 }> => {
   try {
-    const store = await FileSecretStore.open({
-      env,
+    const fileOnlyStore = await FileSecretStore.open({
+      env: {},
       file: secretsFile,
       references: () => new Map(),
     });
 
-    const list = await store.list();
+    const list = await fileOnlyStore.list();
 
     const names = new Set(
       list
-        .filter((item) => item.source === "file" || item.source === "both")
+        .filter((item) => {
+          const val = fileOnlyStore.get(item.name);
+
+          return val !== undefined && val.trim() !== "";
+        })
         .map((item) => item.name)
     );
 
-    return { names, read: store.get };
-  } catch {
+    const readFile = (name: string): string | undefined => {
+      const val = fileOnlyStore.get(name)?.trim();
+
+      return val !== undefined && val !== "" ? val : undefined;
+    };
+
     return {
+      error: undefined,
+      names,
+      read: (name) => nonEmptyEnv(env, name) ?? readFile(name),
+      readFile,
+      valid: true,
+    };
+  } catch (error) {
+    return {
+      error: errorMessage(error),
       names: new Set(),
-      read: (name) => env[name],
+      read: (name) => nonEmptyEnv(env, name),
+      readFile: noFileSecret,
+      valid: false,
     };
   }
 };
@@ -159,6 +198,7 @@ const summarizeExisting = (configFile: string, raw: string): ExistingSetup => {
       plugins: [],
       primaryAgent: undefined,
       primaryModel: undefined,
+      rawConfig: raw,
       valid: false,
     };
   }
@@ -201,6 +241,7 @@ const summarizeExisting = (configFile: string, raw: string): ExistingSetup => {
     plugins,
     primaryAgent,
     primaryModel: primaryConfig?.model,
+    rawConfig: raw,
     valid: true,
   };
 };
@@ -299,8 +340,11 @@ export const discoverEnvironment = async (
     fileSecretNames,
     home,
     ollama,
+    readFileSecret: loadedSecrets.readFile,
     readSecret: loadedSecrets.read,
+    secretsError: loadedSecrets.error,
     secretsFile,
+    secretsValid: loadedSecrets.valid,
   };
 };
 

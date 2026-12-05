@@ -1,8 +1,26 @@
-import { Box, Text, useInput } from "ink";
+import { Box, Text, useInput, usePaste } from "ink";
 import { useEffect, useState } from "react";
 
 const SPINNER_FRAMES = ["◐", "◓", "◑", "◒"] as const;
 const SPINNER_INTERVAL_MS = 120;
+const MIN_VISIBLE_OPTIONS = 5;
+const MAX_VISIBLE_OPTIONS = 12;
+const TERMINAL_CHROME_ROWS = 12;
+const DEFAULT_TERMINAL_ROWS = 24;
+const GRAPHEMES = new Intl.Segmenter();
+
+const dropLastGrapheme = (value: string): string => {
+  const segments = [...GRAPHEMES.segment(value)];
+
+  if (segments.length <= 1) {
+    return "";
+  }
+
+  return segments
+    .slice(0, -1)
+    .map((segment) => segment.segment)
+    .join("");
+};
 
 /** One selectable item in `SelectList`. */
 export interface SelectOption<T> {
@@ -70,6 +88,25 @@ export const SelectList = <T,>({
     }
   });
 
+  const rows = process.stdout.rows ?? DEFAULT_TERMINAL_ROWS;
+
+  const maxVisible = Math.min(
+    MAX_VISIBLE_OPTIONS,
+    Math.max(MIN_VISIBLE_OPTIONS, rows - TERMINAL_CHROME_ROWS)
+  );
+
+  const windowed = options.length > maxVisible;
+
+  const windowStart = windowed
+    ? Math.min(
+        Math.max(0, selected - Math.floor(maxVisible / 2)),
+        Math.max(0, options.length - maxVisible)
+      )
+    : 0;
+
+  const windowEnd = windowed ? windowStart + maxVisible : options.length;
+  const visibleOptions = options.slice(windowStart, windowEnd);
+
   const hintParts = [
     "↑/↓ or j/k move",
     "Enter select",
@@ -79,7 +116,11 @@ export const SelectList = <T,>({
 
   return (
     <Box flexDirection="column">
-      {options.map((option, index) => {
+      {windowed && windowStart > 0 ? (
+        <Text dimColor> ↑ {windowStart} more above</Text>
+      ) : undefined}
+      {visibleOptions.map((option, offset) => {
+        const index = windowStart + offset;
         const active = index === selected;
 
         return (
@@ -108,6 +149,9 @@ export const SelectList = <T,>({
           </Box>
         );
       })}
+      {windowed && windowEnd < options.length ? (
+        <Text dimColor> ↓ {options.length - windowEnd} more below</Text>
+      ) : undefined}
       <Box marginTop={1}>
         <Text dimColor>{hintParts.join(" · ")}</Text>
       </Box>
@@ -181,6 +225,15 @@ export const TextPrompt = ({
   const [value, setValue] = useState(initialValue);
   const [error, setError] = useState<string | undefined>();
 
+  usePaste((pasted) => {
+    const cleaned = stripControlChars(pasted.replaceAll(/[\r\n]+/gu, ""));
+
+    if (cleaned !== "") {
+      setValue((current) => `${current}${cleaned}`);
+      setError(undefined);
+    }
+  });
+
   useInput((input, key) => {
     if (key.ctrl && input === "c") {
       onCancel();
@@ -219,7 +272,7 @@ export const TextPrompt = ({
     }
 
     if (key.backspace || key.delete) {
-      setValue((current) => current.slice(0, -1));
+      setValue((current) => dropLastGrapheme(current));
       setError(undefined);
 
       return;

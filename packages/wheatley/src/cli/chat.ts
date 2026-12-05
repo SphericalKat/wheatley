@@ -125,7 +125,7 @@ const maybeRunFirstRunOnboard = async (
     const lines = [
       `No config.yaml found in ${flags.home}.`,
       'Run "wheatley onboard" in an interactive terminal, or:',
-      "  wheatley onboard --non-interactive --provider anthropic --model claude-sonnet-5-5 --api-key <key>",
+      "  ANTHROPIC_API_KEY=<key> wheatley onboard --non-interactive --provider anthropic --model claude-sonnet-5-5 --api-key-env ANTHROPIC_API_KEY",
     ];
 
     io.stderr(`${lines.join("\n")}\n`);

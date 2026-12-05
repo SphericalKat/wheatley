@@ -1,9 +1,15 @@
+import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { styleText } from "node:util";
 
-import { AgentNameSchema, decode } from "@wheatley-ai/protocol";
+import {
+  AgentNameSchema,
+  decode,
+  SecretNameSchema,
+} from "@wheatley-ai/protocol";
 import { render } from "ink";
 
+import { daemonSocket } from "../../core/daemon-socket.js";
 import { errorMessage } from "../../core/error-message.js";
 import { processRunner } from "../../ops/command-runner.js";
 import {
@@ -25,14 +31,52 @@ import {
 import type { EnvironmentDiscovery } from "./discover.js";
 import { OnboardApp } from "./ui.js";
 import type { OnboardAppOutcome, OnboardNextAction } from "./ui.js";
-import { verifyProviderModel } from "./verify.js";
+import { validateBaseUrl, verifyProviderModel } from "./verify.js";
 import { writeOnboardingFiles } from "./writer.js";
 import type { OnboardingDraft } from "./writer.js";
 
 const EXIT_OK = 0;
 const EXIT_FAILURE = 1;
 const EXIT_USAGE = 2;
+const EXIT_CANCELLED = 130;
 const DEFAULT_AGENT = "default";
+const MIN_PORT = 1;
+const MAX_PORT = 65_535;
+
+const tintText = (
+  env: CliIo["env"],
+  format: Parameters<typeof styleText>[0],
+  text: string
+): string => {
+  if (
+    (env.NO_COLOR !== undefined && env.NO_COLOR !== "") ||
+    env.TERM === "dumb"
+  ) {
+    return text;
+  }
+
+  return styleText(format, text);
+};
+
+const supportsUserService = (env: CliIo["env"]): boolean =>
+  env.WHEATLEY_DOCKER !== "1" &&
+  (process.platform === "darwin" || process.platform === "linux");
+
+const probeDaemonRunning = async (home: string): Promise<boolean> => {
+  const { promise, resolve } = Promise.withResolvers<boolean>();
+  const socket = createConnection(daemonSocket(home));
+
+  socket.once("connect", () => {
+    socket.destroy();
+    resolve(true);
+  });
+
+  socket.once("error", () => {
+    resolve(false);
+  });
+
+  return await promise;
+};
 
 /** Terminal streams reused across onboarding and immediate chat handoff. */
 export interface TerminalStreams {
@@ -109,8 +153,27 @@ const installUserService = async (
   });
 
   const result = await manager.install(spec);
+  const notes = result.notes.length > 0 ? ` (${result.notes.join(" ")})` : "";
 
-  return `Installed ${manager.kind} service: ${result.unitPath}`;
+  return `Installed ${manager.kind} service: ${result.unitPath}${notes}`;
+};
+
+const resolveEnvVarAuth = (io: CliIo, envVarName: string): ResolvedAuth => {
+  const envVal = io.env[envVarName]?.trim();
+
+  if (envVal === undefined || envVal === "") {
+    return {
+      error: `Environment variable ${envVarName} is not set or empty.`,
+      ok: false,
+    };
+  }
+
+  return {
+    apiKeyForVerify: envVal,
+    apiKeyToSave: envVal,
+    ok: true,
+    secretName: envVarName,
+  };
 };
 
 const resolveNonInteractiveAuth = (
@@ -119,48 +182,45 @@ const resolveNonInteractiveAuth = (
   discovery: EnvironmentDiscovery,
   providerId: string
 ): ResolvedAuth => {
-  const provider = findProvider(providerId);
-  const requiresApiKey = provider?.requiresApiKey ?? providerId !== "ollama";
-  const cred = discovery.credentials.get(providerId);
+  const trimmedKey = options.apiKey?.trim();
 
-  if (options.apiKey !== undefined && options.apiKey !== "") {
+  if (trimmedKey !== undefined && trimmedKey !== "") {
     return {
-      apiKeyForVerify: options.apiKey,
-      apiKeyToSave: options.apiKey,
+      apiKeyForVerify: trimmedKey,
+      apiKeyToSave: trimmedKey,
       ok: true,
       secretName: options.apiKeyEnv ?? secretNameForProvider(providerId),
     };
   }
 
   if (options.apiKeyEnv !== undefined && options.apiKeyEnv !== "") {
-    const envVal = io.env[options.apiKeyEnv]?.trim();
-
-    if (envVal === undefined || envVal === "") {
-      return {
-        error: `Environment variable ${options.apiKeyEnv} is not set or empty.`,
-        ok: false,
-      };
-    }
-
-    return {
-      apiKeyForVerify: envVal,
-      apiKeyToSave: envVal,
-      ok: true,
-      secretName: options.apiKeyEnv,
-    };
+    return resolveEnvVarAuth(io, options.apiKeyEnv);
   }
+
+  const cred = discovery.credentials.get(providerId);
 
   if (cred !== undefined && cred.source !== "none") {
     const secretName =
       cred.envVar ?? cred.fileSecretName ?? secretNameForProvider(providerId);
 
+    const fileVal = discovery.readFileSecret(secretName);
+
     return {
-      apiKeyForVerify: cred.envValue ?? discovery.readSecret(secretName),
-      apiKeyToSave: cred.envValue,
+      apiKeyForVerify: cred.envValue ?? fileVal,
+      apiKeyToSave:
+        cred.envValue ?? (options.reset === true ? fileVal : undefined),
       ok: true,
       secretName,
     };
   }
+
+  const provider = findProvider(providerId);
+
+  const isKeylessCustom =
+    provider === undefined && options.baseUrl !== undefined;
+
+  const requiresApiKey =
+    provider?.requiresApiKey ?? (providerId !== "ollama" && !isKeylessCustom);
 
   if (requiresApiKey) {
     const expectedEnv = secretNameForProvider(providerId);
@@ -202,45 +262,161 @@ const resolveNonInteractiveModel = (
   return defaultModelForProvider(providerId);
 };
 
-const runNonInteractive = async (
+const validateNonInteractiveFlags = (
+  options: OnboardOptions,
+  agent: string,
+  modelId: string | undefined
+): string | undefined => {
+  if (!decode(AgentNameSchema, agent).ok) {
+    return `Invalid agent name "${agent}". Use lowercase letters, digits, and hyphens.`;
+  }
+
+  if (
+    options.apiKeyEnv !== undefined &&
+    options.apiKeyEnv !== "" &&
+    !decode(SecretNameSchema, options.apiKeyEnv).ok
+  ) {
+    return `Invalid --api-key-env "${options.apiKeyEnv}". Use uppercase letters, digits, and underscores (e.g. ANTHROPIC_API_KEY).`;
+  }
+
+  if (options.baseUrl !== undefined) {
+    const urlError = validateBaseUrl(options.baseUrl);
+
+    if (urlError !== undefined) {
+      return urlError;
+    }
+  }
+
+  if (
+    options.daemonPort !== undefined &&
+    (!Number.isInteger(options.daemonPort) ||
+      options.daemonPort < MIN_PORT ||
+      options.daemonPort > MAX_PORT)
+  ) {
+    return `Invalid --daemon-port "${options.daemonPort}". Enter an integer between ${MIN_PORT} and ${MAX_PORT}.`;
+  }
+
+  if (modelId === undefined || modelId.trim() === "" || /\s/u.test(modelId)) {
+    return modelId === undefined || modelId.trim() === ""
+      ? "No default model is known for this provider. Pass --model <id>."
+      : `Invalid model ID "${modelId}". Model IDs cannot contain whitespace.`;
+  }
+
+  return undefined;
+};
+
+const verifyNonInteractive = async (
+  io: CliIo,
+  params: {
+    readonly api: "openai-completions" | undefined;
+    readonly apiKey: string | undefined;
+    readonly baseUrl: string | undefined;
+    readonly model: string;
+    readonly provider: string;
+  }
+): Promise<boolean> => {
+  io.stdout(`Verifying ${params.provider}/${params.model}...\n`);
+
+  const verification = await verifyProviderModel({
+    api: params.api,
+    apiKey: params.apiKey,
+    baseUrl: params.baseUrl,
+    model: params.model,
+    provider: params.provider,
+    signal: io.shutdown,
+  });
+
+  if (!verification.ok) {
+    io.stderr(`Verification failed: ${verification.summary}\n`);
+    io.stderr(`Hint: ${verification.hint}\n`);
+    io.stderr("Pass --skip-verify to write config without live testing.\n");
+
+    return false;
+  }
+
+  io.stdout(
+    `Verified ${params.provider}/${params.model} (${verification.latencyMs}ms).\n`
+  );
+
+  return true;
+};
+
+type NonInteractivePlan =
+  | {
+      readonly ok: true;
+      readonly agent: string;
+      readonly providerId: string;
+      readonly modelId: string;
+      readonly baseUrl: string | undefined;
+      readonly api: "openai-completions" | undefined;
+      readonly auth: Extract<ResolvedAuth, { ok: true }>;
+      readonly isReset: boolean;
+    }
+  | { readonly ok: false; readonly result: OnboardResult };
+
+const resolveNonInteractiveTarget = (
+  options: OnboardOptions,
+  discovery: EnvironmentDiscovery,
+  isReset: boolean
+) => {
+  const existingAgent = isReset ? undefined : discovery.existing?.primaryAgent;
+  const agent = options.agent ?? existingAgent ?? DEFAULT_AGENT;
+
+  const providerId =
+    options.provider ??
+    (isReset ? "anthropic" : defaultProviderFromDiscovery(discovery));
+
+  const existingBaseUrl = isReset
+    ? undefined
+    : discovery.existing?.config?.provider?.[providerId]?.options?.baseURL;
+
+  const defaultBaseUrl =
+    providerId === "ollama" ? OLLAMA_DEFAULT_BASE_URL : undefined;
+
+  const baseUrl = options.baseUrl?.trim() ?? existingBaseUrl ?? defaultBaseUrl;
+
+  return { agent, baseUrl, providerId };
+};
+
+const resolveNonInteractivePlan = (
   io: CliIo,
   options: OnboardOptions,
   discovery: EnvironmentDiscovery
-): Promise<OnboardResult> => {
-  const agent =
-    options.agent ?? discovery.existing?.primaryAgent ?? DEFAULT_AGENT;
+): NonInteractivePlan => {
+  const isReset = options.reset === true;
 
-  if (!decode(AgentNameSchema, agent).ok) {
+  if (!isReset && discovery.existing?.valid === false) {
     io.stderr(
-      `Invalid agent name "${agent}". Use lowercase letters, digits, and hyphens.\n`
+      `Existing config.yaml is invalid (${discovery.existing.errorSummary ?? "parse error"}). Fix it manually or pass --reset to replace it.\n`
     );
 
-    return failedResult(agent, EXIT_USAGE);
+    return {
+      ok: false,
+      result: failedResult(options.agent ?? DEFAULT_AGENT, EXIT_FAILURE),
+    };
   }
 
-  const providerId =
-    options.provider ?? defaultProviderFromDiscovery(discovery);
+  const { agent, baseUrl, providerId } = resolveNonInteractiveTarget(
+    options,
+    discovery,
+    isReset
+  );
 
   const modelId = resolveNonInteractiveModel(options, discovery, providerId);
+  const flagError = validateNonInteractiveFlags(options, agent, modelId);
 
-  if (modelId === undefined || modelId.trim() === "") {
-    io.stderr(
-      `No default model is known for provider "${providerId}". Pass --model <id>.\n`
-    );
+  if (flagError !== undefined || modelId === undefined) {
+    io.stderr(`${flagError ?? "Invalid onboarding options."}\n`);
 
-    return failedResult(agent, EXIT_USAGE);
+    return { ok: false, result: failedResult(agent, EXIT_USAGE) };
   }
-
-  const baseUrl =
-    options.baseUrl ??
-    (providerId === "ollama" ? OLLAMA_DEFAULT_BASE_URL : undefined);
 
   const auth = resolveNonInteractiveAuth(io, options, discovery, providerId);
 
   if (!auth.ok) {
     io.stderr(`${auth.error}\n`);
 
-    return failedResult(agent, EXIT_FAILURE);
+    return { ok: false, result: failedResult(agent, EXIT_FAILURE) };
   }
 
   const api =
@@ -248,10 +424,33 @@ const runNonInteractive = async (
       ? ("openai-completions" as const)
       : undefined;
 
-  if (options.skipVerify !== true) {
-    io.stdout(`Verifying ${providerId}/${modelId}...\n`);
+  return {
+    agent,
+    api,
+    auth,
+    baseUrl,
+    isReset,
+    modelId,
+    ok: true,
+    providerId,
+  };
+};
 
-    const verification = await verifyProviderModel({
+const runNonInteractive = async (
+  io: CliIo,
+  options: OnboardOptions,
+  discovery: EnvironmentDiscovery
+): Promise<OnboardResult> => {
+  const plan = resolveNonInteractivePlan(io, options, discovery);
+
+  if (!plan.ok) {
+    return plan.result;
+  }
+
+  const { agent, api, auth, baseUrl, isReset, modelId, providerId } = plan;
+
+  if (options.skipVerify !== true) {
+    const ok = await verifyNonInteractive(io, {
       api,
       apiKey: auth.apiKeyForVerify,
       baseUrl,
@@ -259,17 +458,9 @@ const runNonInteractive = async (
       provider: providerId,
     });
 
-    if (!verification.ok) {
-      io.stderr(`Verification failed: ${verification.summary}\n`);
-      io.stderr(`Hint: ${verification.hint}\n`);
-      io.stderr("Pass --skip-verify to write config without live testing.\n");
-
+    if (!ok) {
       return failedResult(agent, EXIT_FAILURE);
     }
-
-    io.stdout(
-      `Verified ${providerId}/${modelId} (${verification.latencyMs}ms).\n`
-    );
   }
 
   const draft: OnboardingDraft = {
@@ -284,7 +475,7 @@ const runNonInteractive = async (
     instructions: undefined,
     model: modelId,
     provider: providerId,
-    reset: options.reset === true,
+    reset: isReset,
     secretName: auth.secretName,
     thinking: undefined,
   };
@@ -294,13 +485,17 @@ const runNonInteractive = async (
       options.home,
       io.env,
       discovery.existing?.config,
-      draft
+      draft,
+      {
+        existingInvalid: discovery.existing?.valid === false,
+        existingRawConfig: discovery.existing?.rawConfig,
+      }
     );
 
     const lines = [
       `Configured Wheatley agent "${agent}" (${providerId}/${modelId}).`,
       `  Config:  ${written.configFile}`,
-      `  Secrets: ${written.secretsFile} (mode 0600)`,
+      `  Secrets: ${written.secretsFile}${written.secretsModeOk ? " (mode 0600)" : ""}`,
       ...(written.savedSecrets.length > 0
         ? [`  Saved:   ${written.savedSecrets.join(", ")}`]
         : []),
@@ -348,7 +543,7 @@ export const runOnboard = async (
     const lines = [
       "wheatley onboard requires an interactive terminal (TTY).",
       "For headless, CI, or Docker environments, pass --non-interactive:",
-      "  wheatley onboard --non-interactive --provider anthropic --model claude-sonnet-5-5 --api-key <key>",
+      "  ANTHROPIC_API_KEY=<key> wheatley onboard --non-interactive --provider anthropic --model claude-sonnet-5-5 --api-key-env ANTHROPIC_API_KEY",
     ];
 
     io.stderr(`${lines.join("\n")}\n`);
@@ -356,7 +551,10 @@ export const runOnboard = async (
     return failedResult(options.agent ?? DEFAULT_AGENT, EXIT_USAGE);
   }
 
-  const discovery = await discoverEnvironment(options.home, io.env);
+  const [discovery, daemonRunning] = await Promise.all([
+    discoverEnvironment(options.home, io.env),
+    probeDaemonRunning(options.home),
+  ]);
 
   const outcomeRef: OutcomeHolder = {
     current: { kind: "cancelled" },
@@ -368,11 +566,20 @@ export const runOnboard = async (
 
   const instance = render(
     <OnboardApp
+      daemonRunning={daemonRunning}
       discovery={discovery}
       env={io.env}
+      initialAgent={options.agent}
+      initialBaseUrl={options.baseUrl}
+      initialDaemonHost={options.daemonHost}
+      initialDaemonPort={options.daemonPort}
       initialFlow={options.flow}
-      installService={async () =>
-        await installUserService(options.home, io.env)
+      initialModel={options.model}
+      initialProvider={options.provider}
+      installService={
+        supportsUserService(io.env)
+          ? async () => await installUserService(options.home, io.env)
+          : undefined
       }
       onComplete={(result) => {
         outcomeRef.current = result;
@@ -390,18 +597,28 @@ export const runOnboard = async (
 
   instanceRef.current = instance;
 
-  await instance.waitUntilExit();
+  const onShutdown = (): void => {
+    instance.unmount();
+  };
+
+  io.shutdown.addEventListener("abort", onShutdown, { once: true });
+
+  try {
+    await instance.waitUntilExit();
+  } finally {
+    io.shutdown.removeEventListener("abort", onShutdown);
+  }
 
   const outcome = outcomeRef.current;
 
   if (outcome.kind === "cancelled") {
     streams.output.write(
-      `\n${styleText("yellow", "Setup cancelled.")} No files were changed.\n`
+      `\n${tintText(io.env, "yellow", "Setup cancelled.")} No files were changed.\n`
     );
 
     return {
       agent: options.agent ?? DEFAULT_AGENT,
-      exitCode: EXIT_OK,
+      exitCode: EXIT_CANCELLED,
       nextAction: "exit",
       streams,
     };
@@ -409,7 +626,7 @@ export const runOnboard = async (
 
   if (outcome.kind === "kept") {
     streams.output.write(
-      `\n${styleText("cyan", "◉")} Keeping your current configuration.\n`
+      `\n${tintText(io.env, "cyan", "◉")} Keeping your current configuration.\n`
     );
 
     return {

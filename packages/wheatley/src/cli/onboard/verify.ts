@@ -25,7 +25,46 @@ export interface VerifyModelInput {
   readonly baseUrl?: string;
   readonly api?: ProviderApi;
   readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
 }
+
+/** Validates a custom provider base URL and rejects embedded credentials. Returns an error message or `undefined`. */
+export const validateBaseUrl = (raw: string): string | undefined => {
+  const trimmed = raw.trim();
+
+  if (trimmed === "") {
+    return "Enter a base URL (for example http://127.0.0.1:11434/v1).";
+  }
+
+  let parsed: URL;
+
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return "Enter a valid http:// or https:// URL.";
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return "Base URL must start with http:// or https://.";
+  }
+
+  if (parsed.username !== "" || parsed.password !== "") {
+    return "Do not embed credentials in the base URL. Enter the API key in the key prompt instead.";
+  }
+
+  return undefined;
+};
+
+/** Returns a safe display version of a URL with credentials and query parameters stripped. */
+export const sanitizeUrl = (raw: string): string => {
+  try {
+    const parsed = new URL(raw);
+
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return raw;
+  }
+};
 
 /** Outcome of the live provider/model smoke test. */
 export type VerifyModelResult =
@@ -62,7 +101,7 @@ const DIAGNOSIS_RULES: readonly DiagnosisRule[] = [
           : "Check your internet connection or try again.",
       summary: `Request timed out after ${Math.round(timeoutMs / MS_PER_SECOND)}s.`,
     }),
-    matches: ["abort", "timeout", "timed out"],
+    matches: ["timeout", "timed out"],
   },
   {
     build: (input) => ({
@@ -108,7 +147,7 @@ const DIAGNOSIS_RULES: readonly DiagnosisRule[] = [
         input.provider === "ollama"
           ? "Start Ollama (e.g. `ollama serve`) or verify the base URL."
           : "Check your internet connection, proxy settings, or custom base URL.",
-      summary: `Could not reach ${input.baseUrl ?? input.provider}.`,
+      summary: `Could not reach ${input.baseUrl === undefined ? input.provider : sanitizeUrl(input.baseUrl)}.`,
     }),
     matches: [
       "econnrefused",
@@ -125,7 +164,21 @@ const redactKey = (text: string, apiKey: string | undefined): string => {
     return text;
   }
 
-  return text.replaceAll(apiKey, "[redacted]");
+  const variants = new Set<string>([
+    apiKey,
+    JSON.stringify(apiKey).slice(1, -1),
+    encodeURIComponent(apiKey),
+  ]);
+
+  let result = text;
+
+  for (const variant of variants) {
+    if (variant.length >= MIN_REDACT_LENGTH) {
+      result = result.replaceAll(variant, "[redacted]");
+    }
+  }
+
+  return result;
 };
 
 const diagnoseError = (
@@ -267,7 +320,25 @@ export const verifyProviderModel = async (
       };
     }
 
-    const signal = AbortSignal.timeout(timeoutMs);
+    if (input.baseUrl !== undefined) {
+      const urlError = validateBaseUrl(input.baseUrl);
+
+      if (urlError !== undefined) {
+        return {
+          hint: "Enter a valid http:// or https:// endpoint without embedded credentials.",
+          latencyMs: Date.now() - startedAt,
+          ok: false,
+          summary: urlError,
+        };
+      }
+    }
+
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+
+    const signal =
+      input.signal === undefined
+        ? timeoutSignal
+        : AbortSignal.any([timeoutSignal, input.signal]);
 
     const response = await models.completeSimple(
       resolved,
@@ -289,11 +360,20 @@ export const verifyProviderModel = async (
     const latencyMs = Date.now() - startedAt;
 
     if (response.stopReason === "error" || response.stopReason === "aborted") {
+      if (input.signal?.aborted === true && !timeoutSignal.aborted) {
+        return {
+          hint: "Verification was cancelled.",
+          latencyMs,
+          ok: false,
+          summary: "Verification cancelled.",
+        };
+      }
+
       const diagnosed = diagnoseError(
         resolveFailureMessage(
           response.stopReason,
           response.errorMessage,
-          signal.aborted
+          timeoutSignal.aborted
         ),
         input,
         timeoutMs
@@ -310,6 +390,16 @@ export const verifyProviderModel = async (
     return { latencyMs, ok: true };
   } catch (error) {
     const latencyMs = Date.now() - startedAt;
+
+    if (input.signal?.aborted === true) {
+      return {
+        hint: "Verification was cancelled.",
+        latencyMs,
+        ok: false,
+        summary: "Verification cancelled.",
+      };
+    }
+
     const diagnosed = diagnoseError(errorMessage(error), input, timeoutMs);
 
     return {
