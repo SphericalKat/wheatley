@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.7.0](https://github.com/SphericalKat/wheatley/compare/v0.6.0...v0.7.0) (2026-12-05)
+
+
+### Features
+
+* **cli:** add interactive onboarding wizard and doctor ([d045abd](https://github.com/SphericalKat/wheatley/commit/d045abde0eea3a36403eeced22105b6d74792432))
+* **cli:** add interactive onboarding wizard and doctor ([95a11ed](https://github.com/SphericalKat/wheatley/commit/95a11edee3af8eb534106fbcca5e1bf5aefa2b8e))
+
+
+### Bug Fixes
+
+* **ci:** stop checkout from persisting the read-only token in the Claude workflow ([ba671dc](https://github.com/SphericalKat/wheatley/commit/ba671dc3a8dcbe7ed6034b32b589f26ca10556ce))
+* **ci:** stop checkout from persisting the read-only token in the Claude workflow ([0ff3077](https://github.com/SphericalKat/wheatley/commit/0ff3077bb7f4651e3d1ecfba9ae6daee26963bf1))
+* **cli:** address PR review findings in onboard and doctor ([1ad99f8](https://github.com/SphericalKat/wheatley/commit/1ad99f8d7d2089632f4c96fcb09e30ef6cb9473a))
+* **dashboard:** keep events that arrive during Inbox, Logs and Config loads ([0d76ad0](https://github.com/SphericalKat/wheatley/commit/0d76ad0073a60a7890a009a334564282790e0413))
+* **dashboard:** keep events that arrive during Inbox, Logs and Config loads ([2c01089](https://github.com/SphericalKat/wheatley/commit/2c01089f613475435145673d742fade9f2eed750)), closes [#120](https://github.com/SphericalKat/wheatley/issues/120)
+* **deps:** update [@earendil-works](https://github.com/earendil-works) packages to v1.8.0 ([6cc7865](https://github.com/SphericalKat/wheatley/commit/6cc7865656d05310cac7ce8536354838115494e8))
+* **deps:** update [@earendil-works](https://github.com/earendil-works) packages to v1.8.0 ([1bb0a22](https://github.com/SphericalKat/wheatley/commit/1bb0a22fc66801bd9b5fe57d7fde691b2f2f5991))
+* **deps:** update dependency ws to v8.23.1 ([32f2a23](https://github.com/SphericalKat/wheatley/commit/32f2a2318e3deba559a2f63ce058b76e690972d1))
+* **deps:** update dependency ws to v8.23.1 ([85a7a1b](https://github.com/SphericalKat/wheatley/commit/85a7a1bdc76195e65c49c9a15381ac1abbbeb6dc))
+* **deps:** update ui-sdk monorepo to v0.1.0-beta.24 ([b59ccd6](https://github.com/SphericalKat/wheatley/commit/b59ccd65a5f40f8d756b43d18c9be794373000f0))
+* **deps:** update ui-sdk monorepo to v0.1.0-beta.24 ([4460713](https://github.com/SphericalKat/wheatley/commit/4460713dc16251a575d43f72e7384b6d67c060b3))
+* **onboard:** preserve proxy protocol, channel config, and agent targets ([b037f41](https://github.com/SphericalKat/wheatley/commit/b037f41c09c4a087f3f3d6b1fa4503d35d5c9b5c))
+
 ## [0.6.0](https://github.com/SphericalKat/wheatley/compare/v0.5.0...v0.6.0) (2026-11-27)
 
 
