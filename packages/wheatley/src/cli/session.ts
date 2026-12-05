@@ -1,6 +1,10 @@
+import path from "node:path";
+
 import { RpcError } from "@wheatley-ai/protocol";
 import type { ApprovalDecision, PendingApproval } from "@wheatley-ai/protocol";
 
+import { readTextIfExists } from "../core/config/atomic-file.js";
+import { CONFIG_FILE_NAME } from "../core/config/config-store.js";
 import { daemonSocket } from "../core/daemon-socket.js";
 import { errorMessage } from "../core/error-message.js";
 import { startWheatley } from "../wiring/daemon.js";
@@ -142,6 +146,70 @@ export interface ConnectedSession {
   readonly close: () => Promise<void>;
 }
 
+const MISSING_API_KEY_PATTERN =
+  /The API key secret (?<secret>[A-Za-z_][A-Za-z0-9_]*) of provider (?<provider>[^\s]+) is not set/u;
+
+const MISSING_SECRET_PATTERN =
+  /secret (?<secret>[A-Za-z_][A-Za-z0-9_]*)[^\n]*is not set|missing secret (?<secret2>[A-Za-z_][A-Za-z0-9_]*)/iu;
+
+/**
+ * Checks whether `agent` is ready to chat. Returns an actionable, human-readable error message when the agent is
+ * degraded or stopped (naming any missing secrets and suggesting `wheatley onboard` / `wheatley doctor`), or
+ * `undefined` when the agent is healthy.
+ */
+export const checkAgentReady = async (
+  client: DaemonClient,
+  agent: string
+): Promise<string | undefined> => {
+  const { agents } = await client.request("agents.list", {});
+  const health = agents.find((entry) => entry.name === agent);
+
+  if (health === undefined) {
+    return undefined;
+  }
+
+  if (health.state !== "degraded" && health.state !== "stopped") {
+    return undefined;
+  }
+
+  const lastError = health.lastError ?? "";
+  const apiKeyMatch = MISSING_API_KEY_PATTERN.exec(lastError);
+
+  if (apiKeyMatch?.groups?.secret !== undefined) {
+    const { provider, secret } = apiKeyMatch.groups;
+
+    return [
+      `Agent "${agent}" cannot start because a required secret is missing:`,
+      `  Missing secret: ${secret} (required by provider "${provider ?? "unknown"}")`,
+      "",
+      'Fix this by running "wheatley onboard" to configure your API key,',
+      'or run "wheatley doctor" to inspect your deployment.',
+    ].join("\n");
+  }
+
+  const secretMatch = MISSING_SECRET_PATTERN.exec(lastError);
+
+  const missingSecret =
+    secretMatch?.groups?.secret ?? secretMatch?.groups?.secret2;
+
+  if (missingSecret !== undefined) {
+    return [
+      `Agent "${agent}" cannot start because secret "${missingSecret}" is not set.`,
+      "",
+      'Fix this by running "wheatley onboard" to configure your secrets,',
+      'or run "wheatley doctor" to inspect your deployment.',
+    ].join("\n");
+  }
+
+  const detail = lastError === "" ? `state: ${health.state}` : lastError;
+
+  return [
+    `Agent "${agent}" is ${health.state}: ${detail}`,
+    "",
+    'Run "wheatley doctor" to diagnose the issue, or "wheatley onboard" to reconfigure.',
+  ].join("\n");
+};
+
 const ignoreLog = (): void => {
   // Ephemeral in-process daemons keep stdout and stderr clean for interactive chat and piped ask output.
 };
@@ -152,6 +220,20 @@ const startEphemeralSession = async (
   version: string,
   daemonOverrides: Partial<WheatleyOptions> | undefined
 ): Promise<ConnectedSession | undefined> => {
+  const configFile = path.join(flags.home, CONFIG_FILE_NAME);
+
+  if ((await readTextIfExists(configFile)) === undefined) {
+    const lines = [
+      `No config.yaml found in ${flags.home}.`,
+      'Run "wheatley onboard" to set up Wheatley interactively,',
+      'or "wheatley onboard --non-interactive --provider anthropic --api-key <key>" for headless setup.',
+    ];
+
+    io.stderr(`${lines.join("\n")}\n`);
+
+    return undefined;
+  }
+
   let daemon: WheatleyDaemon;
 
   try {

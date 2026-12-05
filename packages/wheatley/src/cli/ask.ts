@@ -10,6 +10,7 @@ import type { CliIo } from "./io.js";
 import { nextLine } from "./io.js";
 import {
   approvalQuestion,
+  checkAgentReady,
   chooseAgent,
   connect,
   decideApproval,
@@ -53,6 +54,14 @@ export const runAsk = async (
 
   try {
     const agent = await chooseAgent(client, flags.agent);
+    const degradedMessage = await checkAgentReady(client, agent);
+
+    if (degradedMessage !== undefined) {
+      io.stderr(`${degradedMessage}\n`);
+
+      return 1;
+    }
+
     const queue: AskEvent[] = [];
     let wake = Promise.withResolvers<undefined>();
     const state: AskState = { runId: undefined };

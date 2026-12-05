@@ -1,13 +1,20 @@
+import path from "node:path";
+
 import type { RpcEvent } from "@wheatley-ai/protocol";
 import { BUILTIN_COMMANDS, parseCommandText } from "@wheatley-ai/sdk";
 
+import { readTextIfExists } from "../core/config/atomic-file.js";
+import { CONFIG_FILE_NAME } from "../core/config/config-store.js";
 import { errorMessage } from "../core/error-message.js";
 import type { WheatleyOptions } from "../wiring/daemon.js";
 import { ChatState, isCliChatRun, track } from "./chat-state.js";
 import type { DaemonClient } from "./client.js";
 import type { CliIo } from "./io.js";
+import { runOnboard } from "./onboard/run.js";
+import type { TerminalStreams } from "./onboard/run.js";
 import {
   approvalQuestion,
+  checkAgentReady,
   chooseAgent,
   connect,
   decideApproval,
@@ -83,12 +90,88 @@ const handleLine = async (
   });
 };
 
+/** Extra hooks passed into `runChat` by `main.ts` when chaining from onboarding. */
+export interface RunChatExtras {
+  readonly streams?: TerminalStreams;
+  readonly onDoctor?: () => Promise<number>;
+}
+
+type FirstRunOutcome =
+  | {
+      readonly proceed: true;
+      readonly flags: ClientFlags;
+      readonly streams: TerminalStreams | undefined;
+    }
+  | { readonly proceed: false; readonly exitCode: number };
+
+const maybeRunFirstRunOnboard = async (
+  io: CliIo,
+  flags: ClientFlags,
+  extras: RunChatExtras
+): Promise<FirstRunOutcome> => {
+  if (flags.url !== undefined) {
+    return { flags, proceed: true, streams: extras.streams };
+  }
+
+  const configFile = path.join(flags.home, CONFIG_FILE_NAME);
+
+  if ((await readTextIfExists(configFile)) !== undefined) {
+    return { flags, proceed: true, streams: extras.streams };
+  }
+
+  const streams = extras.streams ?? io.terminal?.();
+
+  if (streams === undefined) {
+    const lines = [
+      `No config.yaml found in ${flags.home}.`,
+      'Run "wheatley onboard" in an interactive terminal, or:',
+      "  wheatley onboard --non-interactive --provider anthropic --model claude-sonnet-5-5 --api-key <key>",
+    ];
+
+    io.stderr(`${lines.join("\n")}\n`);
+
+    return { exitCode: 1, proceed: false };
+  }
+
+  const onboarded = await runOnboard(io, {
+    agent: flags.agent,
+    home: flags.home,
+    streams,
+    welcomeFirstRun: true,
+  });
+
+  if (onboarded.exitCode !== 0) {
+    return { exitCode: onboarded.exitCode, proceed: false };
+  }
+
+  if (onboarded.nextAction === "doctor") {
+    if (extras.onDoctor !== undefined) {
+      return { exitCode: await extras.onDoctor(), proceed: false };
+    }
+
+    io.stdout('Run "wheatley doctor" to check your deployment health.\n');
+
+    return { exitCode: 0, proceed: false };
+  }
+
+  if (onboarded.nextAction !== "chat") {
+    return { exitCode: 0, proceed: false };
+  }
+
+  return {
+    flags: { ...flags, agent: onboarded.agent },
+    proceed: true,
+    streams,
+  };
+};
+
 /**
  * `wheatley chat`: an interactive session in the Agent's CLI Chat (`cli` binding, Chat `default`), which the dashboard
  * shares (ADR 0007). Lines that start with a built-in command run it; `/exit` or the end of input ends the session
  * after the active Runs end. While an Approval waits, the next line answers it.
  *
- * On a terminal, the chat runs the interactive terminal app in `tui/`. Pipes and scripts get plain lines.
+ * On a terminal, if `config.yaml` does not exist yet, it welcomes the user and launches onboarding first.
+ * Pipes and scripts get plain lines.
  *
  * Resolves with the exit code.
  */
@@ -96,9 +179,19 @@ export const runChat = async (
   io: CliIo,
   flags: ClientFlags,
   version: string,
-  daemonOverrides?: Partial<WheatleyOptions>
+  daemonOverrides?: Partial<WheatleyOptions>,
+  extras: RunChatExtras = {}
 ): Promise<number> => {
-  const session = await connect(io, flags, version, {
+  const firstRun = await maybeRunFirstRunOnboard(io, flags, extras);
+
+  if (!firstRun.proceed) {
+    return firstRun.exitCode;
+  }
+
+  const activeFlags = firstRun.flags;
+  const claimedStreams = firstRun.streams;
+
+  const session = await connect(io, activeFlags, version, {
     autoStart: true,
     daemonOverrides,
   });
@@ -110,14 +203,22 @@ export const runChat = async (
   const { client } = session;
 
   try {
-    const agent = await chooseAgent(client, flags.agent);
-    const terminal = io.terminal?.();
+    const agent = await chooseAgent(client, activeFlags.agent);
+    const problem = await checkAgentReady(client, agent);
+
+    if (problem !== undefined) {
+      io.stderr(`${problem}\n`);
+
+      return 1;
+    }
+
+    const terminal = claimedStreams ?? io.terminal?.();
 
     if (terminal !== undefined) {
       return await runInteractiveChat({
         agent,
         client,
-        home: flags.home,
+        home: activeFlags.home,
         streams: terminal,
         version,
       });

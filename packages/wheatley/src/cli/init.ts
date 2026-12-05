@@ -16,6 +16,7 @@ import { SECRETS_FILE_MODE } from "../core/config/secret-store.js";
 import { parseConfigText } from "../core/config/validate.js";
 import { AGENTS_DIR } from "../core/deployment.js";
 import type { CliIo } from "./io.js";
+import { runOnboard } from "./onboard/run.js";
 
 /** The model of the first Agent when `init` gets no `--provider` and `--model`. */
 export const DEFAULT_PROVIDER = "anthropic";
@@ -69,12 +70,24 @@ const secretsTemplate = (
 
 /**
  * `wheatley init`: creates the Deployment home with `config.yaml`, an owner-only `secrets.yaml`, and the first Agent's
- * folder. It never overwrites an existing `config.yaml`. Resolves with the exit code.
+ * folder. On an interactive TTY with no flags, delegates to the interactive `onboard` wizard. For non-interactive or
+ * flagged invocations, writes the template files directly and never overwrites an existing `config.yaml`.
  */
 export const runInit = async (
   io: CliIo,
   options: InitOptions
 ): Promise<number> => {
+  const hasExplicitFlags =
+    options.agent !== undefined ||
+    options.provider !== undefined ||
+    options.model !== undefined;
+
+  if (io.isTTY && !hasExplicitFlags) {
+    const result = await runOnboard(io, { home: options.home });
+
+    return result.exitCode;
+  }
+
   const agent = options.agent ?? DEFAULT_AGENT;
   const provider = options.provider ?? DEFAULT_PROVIDER;
   const model = options.model ?? DEFAULT_MODEL;
@@ -120,7 +133,7 @@ export const runInit = async (
   }
 
   io.stdout(
-    `Created ${configFile} with the Agent "${agent}" (${provider}/${model}).\nSet ${apiKeySecret(provider)} in ${secretsFile} or the environment, then run "wheatley daemon".\n`
+    `Created ${configFile} with the Agent "${agent}" (${provider}/${model}).\nSet ${apiKeySecret(provider)} in ${secretsFile} or the environment, or run "wheatley onboard" for guided setup.\n`
   );
 
   return 0;

@@ -350,6 +350,62 @@ const resolveDefaultApi = (
   return "openai-completions";
 };
 
+const keylessApiKeyAuth = (
+  name: string,
+  envVars: readonly string[],
+  fallbackKey: string
+): NonNullable<CreateProviderOptions["auth"]["apiKey"]> => {
+  const base = envApiKeyAuth(name, [...envVars]);
+
+  return {
+    ...base,
+    resolve: async (params) => {
+      const resolved = await base.resolve(params);
+
+      if (resolved !== undefined) {
+        return resolved;
+      }
+
+      return {
+        auth: { apiKey: fallbackKey },
+        source: "local (no API key)",
+      };
+    },
+  };
+};
+
+const resolveConfiguredAuth = (
+  providerId: string,
+  providerConfig: ProviderConfig,
+  displayName: string,
+  existingProvider: ReturnType<ReturnType<typeof builtinModels>["getProvider"]>,
+  catalogProvider: ModelsDevProvider | undefined
+): CreateProviderOptions["auth"] => {
+  const isKeylessCustom =
+    providerConfig.options?.baseURL !== undefined &&
+    existingProvider === undefined &&
+    (catalogProvider?.env.length ?? 0) === 0;
+
+  if (
+    providerConfig.options?.apiKey === undefined &&
+    (providerId === "ollama" || isKeylessCustom)
+  ) {
+    return {
+      apiKey: keylessApiKeyAuth(
+        displayName,
+        catalogProvider?.env ?? [],
+        providerId === "ollama" ? "ollama" : "unused"
+      ),
+    };
+  }
+
+  return (
+    existingProvider?.auth ?? {
+      apiKey: envApiKeyAuth(displayName, catalogProvider?.env ?? []),
+    }
+  );
+};
+
 const buildConfiguredProvider = (
   providerId: string,
   providerConfig: ProviderConfig,
@@ -398,9 +454,13 @@ const buildConfiguredProvider = (
     existingProvider?.name ??
     providerId;
 
-  const auth = existingProvider?.auth ?? {
-    apiKey: envApiKeyAuth(displayName, catalogProvider?.env ?? []),
-  };
+  const auth = resolveConfiguredAuth(
+    providerId,
+    providerConfig,
+    displayName,
+    existingProvider,
+    catalogProvider
+  );
 
   const options: CreateProviderOptions = {
     api: buildApiMap(finalModels, defaultApi),

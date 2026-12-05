@@ -1,6 +1,11 @@
 import { createConnection } from "node:net";
 
-import { Command, CommanderError, InvalidArgumentError } from "commander";
+import {
+  Command,
+  CommanderError,
+  InvalidArgumentError,
+  Option,
+} from "commander";
 
 import { daemonSocket } from "../core/daemon-socket.js";
 import { addOpsCommands, hostCliDeps } from "../ops/cli.js";
@@ -9,9 +14,11 @@ import { runAsk } from "./ask.js";
 import { runChat } from "./chat.js";
 import { runDaemon } from "./daemon.js";
 import type { DaemonCommandOptions } from "./daemon.js";
+import { registerDoctorCommand, runDoctor } from "./doctor.js";
 import { runInit } from "./init.js";
 import type { CliIo } from "./io.js";
 import { nextLine, packageVersion, resolveHome } from "./io.js";
+import { runOnboard } from "./onboard/run.js";
 import type { ClientFlags } from "./session.js";
 import { runStatus } from "./status.js";
 
@@ -64,6 +71,22 @@ interface InitCommandOptions {
   readonly agent?: string;
   readonly model?: string;
   readonly provider?: string;
+}
+
+interface OnboardCommandOptions {
+  readonly nonInteractive?: boolean;
+  readonly yes?: boolean;
+  readonly flow?: "quickstart" | "advanced";
+  readonly agent?: string;
+  readonly provider?: string;
+  readonly model?: string;
+  readonly apiKey?: string;
+  readonly apiKeyEnv?: string;
+  readonly baseUrl?: string;
+  readonly daemonHost?: string;
+  readonly daemonPort?: number;
+  readonly skipVerify?: boolean;
+  readonly reset?: boolean;
 }
 
 interface DaemonOptions {
@@ -176,6 +199,83 @@ const createProgram = (
     url: options.url,
   });
 
+  const runDoctorForHome = async (home: string): Promise<number> =>
+    await runDoctor(io, { home });
+
+  program
+    .command("onboard")
+    .alias("setup")
+    .description("Guided setup wizard for config.yaml, secrets, and providers")
+    .option("--non-interactive", "Run without prompts using flags and env vars")
+    .option("-y, --yes", "Accept defaults and run non-interactively")
+    .addOption(
+      new Option("--flow <mode>", "Setup speed").choices([
+        "quickstart",
+        "advanced",
+      ])
+    )
+    .option("--agent <name>", "The name of the Agent")
+    .option("--provider <name>", "The model provider (e.g. anthropic, openai)")
+    .option("--model <id>", "The model ID")
+    .option("--api-key <key>", "API key to store in secrets.yaml")
+    .option("--api-key-env <var>", "Environment variable holding the API key")
+    .option("--base-url <url>", "Custom OpenAI-compatible base URL")
+    .option("--daemon-host <host>", "Daemon bind host")
+    .option("--daemon-port <port>", "Daemon bind port", parsePort)
+    .option("--skip-verify", "Skip the live provider smoke test")
+    .option("--reset", "Replace existing config.yaml and secrets.yaml")
+    .action(async (options: OnboardCommandOptions, command: Command) => {
+      const home = homeOf(command);
+
+      const result = await runOnboard(io, {
+        agent: options.agent,
+        apiKey: options.apiKey,
+        apiKeyEnv: options.apiKeyEnv,
+        baseUrl: options.baseUrl,
+        daemonHost: options.daemonHost,
+        daemonPort: options.daemonPort,
+        flow: options.flow,
+        home,
+        model: options.model,
+        nonInteractive: options.nonInteractive,
+        provider: options.provider,
+        reset: options.reset,
+        skipVerify: options.skipVerify,
+        yes: options.yes,
+      });
+
+      if (result.exitCode !== EXIT_OK) {
+        exit(result.exitCode);
+
+        return;
+      }
+
+      if (result.nextAction === "chat") {
+        exit(
+          await runChat(
+            io,
+            { agent: result.agent, home, url: undefined },
+            version,
+            overrides.daemon,
+            {
+              onDoctor: async () => await runDoctorForHome(home),
+              streams: result.streams,
+            }
+          )
+        );
+
+        return;
+      }
+
+      if (result.nextAction === "doctor") {
+        exit(await runDoctorForHome(home));
+
+        return;
+      }
+
+      exit(EXIT_OK);
+    });
+
   program
     .command("init")
     .description("Create config.yaml and secrets.yaml in the Deployment home")
@@ -215,8 +315,12 @@ const createProgram = (
       .command("chat")
       .description("Chat with an Agent in its CLI Chat (default)")
   ).action(async (options: ClientOptions, command: Command) => {
+    const flags = clientOf(command, options);
+
     exit(
-      await runChat(io, clientOf(command, options), version, overrides.daemon)
+      await runChat(io, flags, version, overrides.daemon, {
+        onDoctor: async () => await runDoctorForHome(flags.home),
+      })
     );
   });
 
@@ -256,6 +360,8 @@ const createProgram = (
   ).action(async (options: ClientOptions, command: Command) => {
     exit(await runStatus(io, clientOf(command, options), version));
   });
+
+  registerDoctorCommand(program, { exit, homeOf, io });
 
   addOpsCommands(program, {
     deps: (command) => {

@@ -22,7 +22,7 @@ Wheatley is a self-hosted, always-on personal AI assistant written in TypeScript
 ## Requirements
 
 - Node.js `26.13.1` or newer. The install script downloads Node.js automatically if your machine does not have a compatible version.
-- `pnpm` `12.23.0` when building from source.
+- `pnpm` `12.26.0` when building from source.
 - An API key for a model provider (for example Anthropic or OpenAI).
 - Docker and Docker Compose if you run the container image.
 
@@ -241,17 +241,21 @@ The examples below use `wheatley`. In a source checkout, use `node packages/whea
 
 ## Quick start
 
-1. Create the Deployment home. The default home is `$WHEATLEY_HOME`, else `~/.wheatley`:
+1. Run the interactive setup wizard (or just run `wheatley` on a fresh machine to launch onboarding automatically). The default Deployment home is `$WHEATLEY_HOME`, else `~/.wheatley`:
 
    ```bash
-   wheatley init
+   wheatley onboard
    ```
 
-2. Set the API key. Edit `~/.wheatley/secrets.yaml` and add this line:
+   The wizard detects existing provider API keys in your environment, lets you choose a provider and model, saves credentials to `~/.wheatley/secrets.yaml` (mode `0600`), and optionally installs the background service. For non-interactive or scripted setup, you can still use `wheatley init`.
 
-   ```yaml
-   ANTHROPIC_API_KEY: <your key>
+2. Verify your setup (Node.js version, config schema, secrets, model resolution, live provider reachability, daemon port, and service status):
+
+   ```bash
+   wheatley doctor
    ```
+
+   Pass `--fix` to repair safe issues automatically (such as tightening `secrets.yaml` permissions to `0600` or creating missing agent folders), `--offline` to skip network checks, or `--json` for machine-readable output.
 
 3. Start an interactive Chat (starts a temporary in-process daemon if none listens):
 
@@ -277,7 +281,7 @@ The examples below use `wheatley`. In a source checkout, use `node packages/whea
    wheatley status
    ```
 
-### What `wheatley init` creates
+### Non-interactive setup with `wheatley init`
 
 `wheatley init` writes these files in the Deployment home:
 
@@ -316,32 +320,30 @@ Wheatley uses the built-in providers of pi-ai, for example `anthropic`, `openai`
 ```yaml
 version: 1
 
-providers:
+provider:
   anthropic:
-    apiKey:
-      secret: ANTHROPIC_API_KEY
+    options:
+      apiKey: "{env:ANTHROPIC_API_KEY}"
 
 agents:
   default:
-    model:
-      provider: anthropic
-      id: claude-sonnet-5-5
+    model: anthropic/claude-sonnet-5-5
 ```
 
-To use an OpenAI-compatible proxy, set `baseUrl` on the `openai` provider. Use an OpenAI model ID that pi-ai knows:
+To use an OpenAI-compatible proxy, set `options.baseURL` on the `openai` provider. Use an OpenAI model ID that pi-ai knows:
 
 ```yaml
-providers:
+version: 1
+
+provider:
   openai:
-    baseUrl: https://<host>/v1
-    apiKey:
-      secret: OPENAI_API_KEY
+    options:
+      baseURL: https://<host>/v1
+      apiKey: "{env:OPENAI_API_KEY}"
 
 agents:
   default:
-    model:
-      provider: openai
-      id: gpt-5.4-mini
+    model: openai/gpt-5.4-mini
 ```
 
 ### Permission Policy
@@ -500,6 +502,17 @@ Each Agent keeps Memory in `agents/<name>/memory/`. The main file is `MEMORY.md`
 `MEMORY.md` has a cap of 4,000 characters. To change the cap, set `memory.maxChars` on the Agent. By default, the Agent consolidates its Memory every day at 03:00. To turn this off, set `memory.consolidation.enabled: false`. You can also read Memory in the Memory view of the dashboard.
 
 ## Operations
+
+### Health checks and self-healing
+
+`wheatley doctor` checks your Node.js version, Deployment home and `secrets.yaml` permissions, `config.yaml` schema, referenced secrets, Agent directories, model resolution, live provider connectivity, daemon socket/port availability, and background service status:
+
+```bash
+wheatley doctor
+wheatley doctor --fix
+wheatley doctor --offline
+wheatley doctor --json
+```
 
 ### Run as a service
 
