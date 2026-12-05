@@ -5,8 +5,10 @@ import { styleText } from "node:util";
 import {
   AgentNameSchema,
   decode,
+  parseModelId,
   SecretNameSchema,
 } from "@wheatley-ai/protocol";
+import type { ModelRef, ProviderApi } from "@wheatley-ai/protocol";
 import { render } from "ink";
 
 import { daemonSocket } from "../../core/daemon-socket.js";
@@ -42,6 +44,7 @@ const EXIT_CANCELLED = 130;
 const DEFAULT_AGENT = "default";
 const MIN_PORT = 1;
 const MAX_PORT = 65_535;
+const WHITESPACE_RE = /\s/u;
 
 const tintText = (
   env: CliIo["env"],
@@ -249,10 +252,19 @@ const failedResult = (agent: string, exitCode: number): OnboardResult => ({
 const resolveNonInteractiveModel = (
   options: OnboardOptions,
   discovery: EnvironmentDiscovery,
-  providerId: string
+  providerId: string,
+  parsedAgentModel: ModelRef | undefined
 ): string | undefined => {
   if (options.model !== undefined) {
     return options.model;
+  }
+
+  if (
+    parsedAgentModel !== undefined &&
+    parsedAgentModel.provider === providerId &&
+    parsedAgentModel.id !== ""
+  ) {
+    return parsedAgentModel.id;
   }
 
   if (providerId === "ollama") {
@@ -262,13 +274,52 @@ const resolveNonInteractiveModel = (
   return defaultModelForProvider(providerId);
 };
 
-const validateNonInteractiveFlags = (
-  options: OnboardOptions,
-  agent: string,
-  modelId: string | undefined
-): string | undefined => {
+interface FlagValidationInput {
+  readonly options: OnboardOptions;
+  readonly agent: string;
+  readonly providerId: string;
+  readonly baseUrl: string | undefined;
+  readonly modelId: string | undefined;
+}
+
+const validateDaemonFlags = (options: OnboardOptions): string | undefined => {
+  if (options.daemonHost !== undefined && options.daemonHost.trim() === "") {
+    return "Invalid --daemon-host. Enter a non-empty hostname or IP address.";
+  }
+
+  if (
+    options.daemonPort !== undefined &&
+    (!Number.isInteger(options.daemonPort) ||
+      options.daemonPort < MIN_PORT ||
+      options.daemonPort > MAX_PORT)
+  ) {
+    return `Invalid --daemon-port "${options.daemonPort}". Enter an integer between ${MIN_PORT} and ${MAX_PORT}.`;
+  }
+
+  return undefined;
+};
+
+const validateNonInteractiveFlags = ({
+  agent,
+  baseUrl,
+  modelId,
+  options,
+  providerId,
+}: FlagValidationInput): string | undefined => {
   if (!decode(AgentNameSchema, agent).ok) {
     return `Invalid agent name "${agent}". Use lowercase letters, digits, and hyphens.`;
+  }
+
+  if (
+    providerId.trim() === "" ||
+    providerId.includes("/") ||
+    WHITESPACE_RE.test(providerId)
+  ) {
+    return `Invalid --provider "${providerId}". Provider IDs cannot be empty or contain "/" or whitespace.`;
+  }
+
+  if (providerId === "custom" && baseUrl === undefined) {
+    return 'Provider "custom" requires --base-url <url> (for example http://127.0.0.1:11434/v1).';
   }
 
   if (
@@ -287,16 +338,17 @@ const validateNonInteractiveFlags = (
     }
   }
 
-  if (
-    options.daemonPort !== undefined &&
-    (!Number.isInteger(options.daemonPort) ||
-      options.daemonPort < MIN_PORT ||
-      options.daemonPort > MAX_PORT)
-  ) {
-    return `Invalid --daemon-port "${options.daemonPort}". Enter an integer between ${MIN_PORT} and ${MAX_PORT}.`;
+  const daemonError = validateDaemonFlags(options);
+
+  if (daemonError !== undefined) {
+    return daemonError;
   }
 
-  if (modelId === undefined || modelId.trim() === "" || /\s/u.test(modelId)) {
+  if (
+    modelId === undefined ||
+    modelId.trim() === "" ||
+    WHITESPACE_RE.test(modelId)
+  ) {
     return modelId === undefined || modelId.trim() === ""
       ? "No default model is known for this provider. Pass --model <id>."
       : `Invalid model ID "${modelId}". Model IDs cannot contain whitespace.`;
@@ -308,7 +360,7 @@ const validateNonInteractiveFlags = (
 const verifyNonInteractive = async (
   io: CliIo,
   params: {
-    readonly api: "openai-completions" | undefined;
+    readonly api: ProviderApi | undefined;
     readonly apiKey: string | undefined;
     readonly baseUrl: string | undefined;
     readonly model: string;
@@ -348,11 +400,25 @@ type NonInteractivePlan =
       readonly providerId: string;
       readonly modelId: string;
       readonly baseUrl: string | undefined;
-      readonly api: "openai-completions" | undefined;
+      readonly api: ProviderApi | undefined;
       readonly auth: Extract<ResolvedAuth, { ok: true }>;
       readonly isReset: boolean;
     }
   | { readonly ok: false; readonly result: OnboardResult };
+
+const resolveExistingAgentModel = (
+  discovery: EnvironmentDiscovery,
+  agent: string,
+  isReset: boolean
+): ModelRef | undefined => {
+  if (isReset) {
+    return undefined;
+  }
+
+  const rawModel = discovery.existing?.config?.agents[agent]?.model;
+
+  return rawModel === undefined ? undefined : parseModelId(rawModel);
+};
 
 const resolveNonInteractiveTarget = (
   options: OnboardOptions,
@@ -361,10 +427,18 @@ const resolveNonInteractiveTarget = (
 ) => {
   const existingAgent = isReset ? undefined : discovery.existing?.primaryAgent;
   const agent = options.agent ?? existingAgent ?? DEFAULT_AGENT;
+  const parsedAgentModel = resolveExistingAgentModel(discovery, agent, isReset);
 
-  const providerId =
-    options.provider ??
-    (isReset ? "anthropic" : defaultProviderFromDiscovery(discovery));
+  const existingAgentProvider =
+    parsedAgentModel !== undefined && parsedAgentModel.provider !== ""
+      ? parsedAgentModel.provider
+      : undefined;
+
+  const fallbackProvider = isReset
+    ? "anthropic"
+    : (existingAgentProvider ?? defaultProviderFromDiscovery(discovery));
+
+  const providerId = options.provider ?? fallbackProvider;
 
   const existingBaseUrl = isReset
     ? undefined
@@ -375,7 +449,7 @@ const resolveNonInteractiveTarget = (
 
   const baseUrl = options.baseUrl?.trim() ?? existingBaseUrl ?? defaultBaseUrl;
 
-  return { agent, baseUrl, providerId };
+  return { agent, baseUrl, parsedAgentModel, providerId };
 };
 
 const resolveNonInteractivePlan = (
@@ -396,14 +470,23 @@ const resolveNonInteractivePlan = (
     };
   }
 
-  const { agent, baseUrl, providerId } = resolveNonInteractiveTarget(
+  const { agent, baseUrl, parsedAgentModel, providerId } =
+    resolveNonInteractiveTarget(options, discovery, isReset);
+
+  const modelId = resolveNonInteractiveModel(
     options,
     discovery,
-    isReset
+    providerId,
+    parsedAgentModel
   );
 
-  const modelId = resolveNonInteractiveModel(options, discovery, providerId);
-  const flagError = validateNonInteractiveFlags(options, agent, modelId);
+  const flagError = validateNonInteractiveFlags({
+    agent,
+    baseUrl,
+    modelId,
+    options,
+    providerId,
+  });
 
   if (flagError !== undefined || modelId === undefined) {
     io.stderr(`${flagError ?? "Invalid onboarding options."}\n`);
@@ -419,10 +502,17 @@ const resolveNonInteractivePlan = (
     return { ok: false, result: failedResult(agent, EXIT_FAILURE) };
   }
 
-  const api =
-    providerId === "ollama" || baseUrl !== undefined
-      ? ("openai-completions" as const)
-      : undefined;
+  const existingApi = isReset
+    ? undefined
+    : discovery.existing?.config?.provider?.[providerId]?.api;
+
+  const needsOpenAiCompatApi =
+    providerId === "ollama" ||
+    providerId === "custom" ||
+    findProvider(providerId) === undefined;
+
+  const api: ProviderApi | undefined =
+    existingApi ?? (needsOpenAiCompatApi ? "openai-completions" : undefined);
 
   return {
     agent,

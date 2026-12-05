@@ -54,6 +54,7 @@ export interface AdvancedStepProps {
   readonly onChannel: (value: ChannelDraft | undefined) => void;
   readonly onWebSearch: (enabled: boolean) => void;
   readonly onInstallService: (enabled: boolean) => void;
+  readonly onStep: (next: AdvancedStep | "writing") => void;
   readonly onGoTo: (next: AdvancedStep | "writing") => void;
   readonly onBack: () => void;
   readonly onCancel: () => void;
@@ -583,7 +584,7 @@ export const AdvancedStepView = (props: AdvancedStepProps) => {
               props.onDaemonHost("127.0.0.1");
             }
 
-            props.onGoTo("adv-daemon-port");
+            props.onStep("adv-daemon-port");
           }}
           options={[
             {

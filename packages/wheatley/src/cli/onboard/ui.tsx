@@ -1,4 +1,9 @@
-import type { ThinkingLevel } from "@wheatley-ai/protocol";
+import { parseModelId } from "@wheatley-ai/protocol";
+import type {
+  DeploymentConfig,
+  ProviderApi,
+  ThinkingLevel,
+} from "@wheatley-ai/protocol";
 import { Box, Text, useApp, useInput } from "ink";
 import { useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
@@ -186,11 +191,65 @@ const providerBadge = (
   return { badge: undefined, badgeColor: "green" };
 };
 
+const resolveProviderApi = (
+  providerId: string,
+  existingConfig: DeploymentConfig | undefined,
+  reset: boolean
+): ProviderApi | undefined => {
+  const existingApi = reset
+    ? undefined
+    : existingConfig?.provider?.[providerId]?.api;
+
+  if (existingApi !== undefined) {
+    return existingApi;
+  }
+
+  if (
+    providerId === "ollama" ||
+    providerId === "custom" ||
+    findProvider(providerId) === undefined
+  ) {
+    return "openai-completions";
+  }
+
+  return undefined;
+};
+
+const existingModelForProvider = (
+  discovery: EnvironmentDiscovery,
+  agentName: string,
+  providerId: string,
+  reset: boolean
+): string | undefined => {
+  if (reset) {
+    return undefined;
+  }
+
+  const existingModel = discovery.existing?.config?.agents[agentName]?.model;
+
+  if (existingModel === undefined) {
+    return undefined;
+  }
+
+  const parsed = parseModelId(existingModel);
+
+  return parsed.provider === providerId ? parsed.id : undefined;
+};
+
+const findModelOptionIndex = (
+  options: readonly SelectOption<string>[],
+  candidate: string | undefined
+): number =>
+  candidate === undefined || candidate === ""
+    ? -1
+    : options.findIndex((item) => item.value === candidate);
+
 interface VerifyStepViewProps {
   readonly provider: string;
   readonly model: string;
   readonly apiKey: string | undefined;
   readonly baseUrl: string | undefined;
+  readonly api: ProviderApi | undefined;
   readonly onSuccess: (latencyMs: number) => void;
   readonly onFailure: (
     result: Extract<VerifyModelResult, { ok: false }>
@@ -205,6 +264,7 @@ const VerifyStepView = ({
   model,
   apiKey,
   baseUrl,
+  api,
   onSuccess,
   onFailure,
   onSkip,
@@ -256,6 +316,7 @@ const VerifyStepView = ({
 
     const run = async (): Promise<void> => {
       const result = await verifyProviderModel({
+        api,
         apiKey,
         baseUrl,
         model,
@@ -282,7 +343,7 @@ const VerifyStepView = ({
       settled.current = true;
       controller.abort();
     };
-  }, [apiKey, baseUrl, model, provider]);
+  }, [api, apiKey, baseUrl, model, provider]);
 
   return (
     <SpinnerLine
@@ -410,6 +471,8 @@ interface ModelStepProps {
   readonly discovery: EnvironmentDiscovery;
   readonly progress: string | undefined;
   readonly providerId: string;
+  readonly modelId: string;
+  readonly existingModelId: string | undefined;
   readonly onBack: () => void;
   readonly onCancel: () => void;
   readonly onCustom: () => void;
@@ -420,6 +483,8 @@ const ModelStep = ({
   discovery,
   progress,
   providerId,
+  modelId,
+  existingModelId,
   onBack,
   onCancel,
   onCustom,
@@ -453,6 +518,15 @@ const ModelStep = ({
     value: "__custom__",
   });
 
+  const selectedIndex = findModelOptionIndex(modelOptions, modelId);
+
+  const matchedIndex =
+    selectedIndex === -1
+      ? findModelOptionIndex(modelOptions, existingModelId)
+      : selectedIndex;
+
+  const initialIndex = Math.max(0, matchedIndex);
+
   return (
     <Box flexDirection="column" paddingY={1}>
       <StepHeader
@@ -461,6 +535,7 @@ const ModelStep = ({
         title="Choose a model"
       />
       <SelectList<string>
+        initialIndex={initialIndex}
         onBack={onBack}
         onCancel={onCancel}
         onSelect={(chosen) => {
@@ -742,6 +817,8 @@ interface CoreStepViewProps {
   readonly progress: string | undefined;
   readonly discovery: EnvironmentDiscovery;
   readonly initialFlow: "quickstart" | "advanced" | undefined;
+  readonly initialProvider: string | undefined;
+  readonly initialBaseUrl: string | undefined;
   readonly welcomeFirstRun: boolean;
   readonly existingAgentName: string;
   readonly canGoBack: boolean;
@@ -964,6 +1041,13 @@ const CORE_STEP_RENDERERS: Readonly<
   model: (props) => (
     <ModelStep
       discovery={props.discovery}
+      existingModelId={existingModelForProvider(
+        props.discovery,
+        props.agentName,
+        props.providerId,
+        props.reset
+      )}
+      modelId={props.modelId}
       onBack={props.onBack}
       onCancel={props.onCancel}
       onChoose={props.onProceedFromModel}
@@ -983,18 +1067,22 @@ const CORE_STEP_RENDERERS: Readonly<
         props.onProvider(chosen);
         props.onVerifyError(undefined);
 
+        const existingBaseUrl = props.reset
+          ? undefined
+          : props.discovery.existing?.config?.provider?.[chosen]?.options
+              ?.baseURL;
+
         if (chosen === "custom") {
+          props.onBaseUrl(props.initialBaseUrl ?? existingBaseUrl);
           props.onGoTo("custom-base-url");
         } else {
-          const existingBaseUrl = props.reset
-            ? undefined
-            : props.discovery.existing?.config?.provider?.[chosen]?.options
-                ?.baseURL;
+          const preservedBaseUrl =
+            chosen === props.initialProvider ? props.initialBaseUrl : undefined;
 
           props.onBaseUrl(
-            chosen === "ollama"
-              ? (existingBaseUrl ?? OLLAMA_DEFAULT_BASE_URL)
-              : existingBaseUrl
+            preservedBaseUrl ??
+              existingBaseUrl ??
+              (chosen === "ollama" ? OLLAMA_DEFAULT_BASE_URL : undefined)
           );
           props.onGoTo("model");
         }
@@ -1082,6 +1170,11 @@ const CORE_STEP_RENDERERS: Readonly<
         title="Verifying connection"
       />
       <VerifyStepView
+        api={resolveProviderApi(
+          props.providerId,
+          props.discovery.existing?.config,
+          props.reset
+        )}
         apiKey={props.apiKeyValue}
         baseUrl={props.baseUrl}
         model={props.modelId}
@@ -1207,20 +1300,24 @@ const computeInitialDefaults = (props: {
   readonly discovery: EnvironmentDiscovery;
   readonly initialReset: boolean;
   readonly initialAgent?: string;
+  readonly initialBaseUrl?: string;
   readonly initialDaemonHost?: string;
   readonly initialDaemonPort?: number;
 }) => {
   const existingAgentName =
     props.discovery.existing?.primaryAgent ?? DEFAULT_AGENT;
 
+  const targetAgentName = props.initialAgent ?? existingAgentName;
+
   const existingAgentCfg = props.initialReset
     ? undefined
-    : props.discovery.existing?.config?.agents[existingAgentName];
+    : props.discovery.existing?.config?.agents[targetAgentName];
 
   return {
     agentName:
       props.initialAgent ??
       (props.initialReset ? DEFAULT_AGENT : existingAgentName),
+    baseUrl: props.initialBaseUrl,
     daemonHost:
       props.initialDaemonHost ??
       (props.initialReset
@@ -1260,6 +1357,7 @@ export const OnboardApp = ({
   const defaults = computeInitialDefaults({
     discovery,
     initialAgent,
+    initialBaseUrl,
     initialDaemonHost,
     initialDaemonPort,
     initialReset,
@@ -1322,16 +1420,26 @@ export const OnboardApp = ({
   const handleReset = (nextReset: boolean): void => {
     setReset(nextReset);
 
+    const nextDefaults = computeInitialDefaults({
+      discovery,
+      initialAgent,
+      initialBaseUrl,
+      initialDaemonHost,
+      initialDaemonPort,
+      initialReset: nextReset,
+    });
+
+    setAgentName(nextDefaults.agentName);
+    setThinking(nextDefaults.thinking);
+    setInstructions(nextDefaults.instructions);
+    setDaemonHost(nextDefaults.daemonHost);
+    setDaemonPort(nextDefaults.daemonPort);
+    setBaseUrl(nextDefaults.baseUrl);
+
     if (nextReset) {
-      setAgentName(initialAgent ?? DEFAULT_AGENT);
-      setThinking(undefined);
-      setInstructions("");
-      setDaemonHost(initialDaemonHost ?? DEFAULT_DAEMON_HOST);
-      setDaemonPort(initialDaemonPort ?? DEFAULT_DAEMON_PORT);
       setChannel(undefined);
       setEnableWebSearch(false);
       setShouldInstallService(false);
-      setBaseUrl(initialBaseUrl);
     }
   };
 
@@ -1408,10 +1516,7 @@ export const OnboardApp = ({
 
     const draft: OnboardingDraft = {
       agent: agentName,
-      api:
-        providerId === "ollama" || baseUrl !== undefined
-          ? "openai-completions"
-          : undefined,
+      api: resolveProviderApi(providerId, discovery.existing?.config, reset),
       apiKeyToSave: saveApiKey ? apiKeyValue : undefined,
       baseUrl,
       channel: isAdvanced ? channel : undefined,
@@ -1522,6 +1627,7 @@ export const OnboardApp = ({
         onGoTo={goTo}
         onInstallService={setShouldInstallService}
         onInstructions={setInstructions}
+        onStep={setStep}
         onThinking={setThinking}
         onWebSearch={setEnableWebSearch}
         progress={progress}
@@ -1546,7 +1652,9 @@ export const OnboardApp = ({
       discovery={discovery}
       enableWebSearch={flow === "advanced" && enableWebSearch}
       existingAgentName={existingAgentName}
+      initialBaseUrl={initialBaseUrl}
       initialFlow={initialFlow}
+      initialProvider={initialProvider}
       modelId={modelId}
       onBack={goBack}
       onBaseUrl={setBaseUrl}

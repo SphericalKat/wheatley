@@ -8,7 +8,11 @@ import type { SecretReader } from "@wheatley-ai/sdk";
 
 import { errorMessage } from "../../core/error-message.js";
 import { createProviderModels } from "../../core/models.js";
-import { OLLAMA_DEFAULT_BASE_URL, secretNameForProvider } from "./catalog.js";
+import {
+  findProvider,
+  OLLAMA_DEFAULT_BASE_URL,
+  secretNameForProvider,
+} from "./catalog.js";
 
 export const DEFAULT_VERIFY_TIMEOUT_MS = 12_000;
 const SMOKE_TEST_MAX_TOKENS = 16;
@@ -226,9 +230,13 @@ const buildVerifyConfig = (
   const baseURL =
     input.baseUrl ?? (isOllama ? OLLAMA_DEFAULT_BASE_URL : undefined);
 
+  const needsOpenAiCompatApi =
+    isOllama ||
+    input.provider === "custom" ||
+    findProvider(input.provider) === undefined;
+
   const api: ProviderApi | undefined =
-    input.api ??
-    (isOllama || baseURL !== undefined ? "openai-completions" : undefined);
+    input.api ?? (needsOpenAiCompatApi ? "openai-completions" : undefined);
 
   const hasKey =
     (input.apiKey !== undefined && input.apiKey !== "") || isOllama;

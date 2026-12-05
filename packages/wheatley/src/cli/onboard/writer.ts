@@ -8,6 +8,7 @@ import type {
   DaemonConfig,
   DeploymentConfig,
   FrontendBindingConfig,
+  JsonObject,
   PluginConfig,
   ProviderApi,
   ProviderConfig,
@@ -33,7 +34,12 @@ import {
 import { parseConfigText } from "../../core/config/validate.js";
 import { patchDocument } from "../../core/config/yaml-patch.js";
 import { AGENTS_DIR } from "../../core/deployment.js";
-import { OLLAMA_DEFAULT_BASE_URL, secretNameForProvider } from "./catalog.js";
+import { isJsonObject } from "../../plugins/guards.js";
+import {
+  findProvider,
+  OLLAMA_DEFAULT_BASE_URL,
+  secretNameForProvider,
+} from "./catalog.js";
 
 const DEFAULT_DAEMON_HOST = "127.0.0.1";
 const DEFAULT_DAEMON_PORT = 7420;
@@ -120,11 +126,16 @@ const upsertFrontend = (
   existing: readonly FrontendBindingConfig[] | undefined,
   binding: FrontendBindingConfig
 ): FrontendBindingConfig[] => {
-  const next = (existing ?? []).filter((item) => item.id !== binding.id);
+  const list = [...(existing ?? [])];
+  const index = list.findIndex((item) => item.id === binding.id);
 
-  next.push(binding);
+  if (index === -1) {
+    list.push(binding);
+  } else {
+    list[index] = binding;
+  }
 
-  return next;
+  return list;
 };
 
 const SecretObjectRefSchema = Type.Object({ secret: SecretNameSchema });
@@ -176,6 +187,13 @@ const channelSecretName = (
   return `${safePrefix}_${baseName}`;
 };
 
+const existingChannelConfig = (
+  existingBinding: FrontendBindingConfig | undefined
+): JsonObject =>
+  existingBinding !== undefined && isJsonObject(existingBinding.config)
+    ? existingBinding.config
+    : {};
+
 const buildChannelBinding = (
   agent: string,
   channel: ChannelDraft,
@@ -185,17 +203,24 @@ const buildChannelBinding = (
     (item) => item.id === channel.type
   );
 
+  const matchingBinding =
+    existingBinding?.type === channel.type ? existingBinding : undefined;
+
+  const existingConfig = existingChannelConfig(matchingBinding);
+
   if (channel.type === "telegram") {
     const botSecret = channelSecretName(
       agent,
       "TELEGRAM_BOT_TOKEN",
-      existingBinding,
+      matchingBinding,
       "botToken"
     );
 
     return {
       binding: {
+        ...matchingBinding,
         config: {
+          ...existingConfig,
           allowedChatIds: [...channel.allowedChatIds],
           botToken: { secret: botSecret },
         },
@@ -212,24 +237,26 @@ const buildChannelBinding = (
     const botSecret = channelSecretName(
       agent,
       "SLACK_BOT_TOKEN",
-      existingBinding,
+      matchingBinding,
       "botToken"
     );
 
     const appSecret = channelSecretName(
       agent,
       "SLACK_APP_TOKEN",
-      existingBinding,
+      matchingBinding,
       "appToken"
     );
 
     return {
       binding: {
+        ...matchingBinding,
         config: {
+          transport: "socket",
+          ...existingConfig,
           allowedChatIds: [...channel.allowedChatIds],
           appToken: { secret: appSecret },
           botToken: { secret: botSecret },
-          transport: "socket",
         },
         id: "slack",
         type: "slack",
@@ -244,13 +271,15 @@ const buildChannelBinding = (
   const discordSecret = channelSecretName(
     agent,
     "DISCORD_BOT_TOKEN",
-    existingBinding,
+    matchingBinding,
     "tokenSecret"
   );
 
   return {
     binding: {
+      ...matchingBinding,
       config: {
+        ...existingConfig,
         allowedChatIds: [...channel.allowedChatIds],
         tokenSecret: discordSecret,
       },
@@ -280,8 +309,7 @@ const resolveProviderBaseUrl = (
 
 const resolveProviderApi = (
   existingProvider: ProviderConfig | undefined,
-  draft: OnboardingDraft,
-  baseURL: string | undefined
+  draft: OnboardingDraft
 ): ProviderApi | undefined => {
   if (draft.api !== undefined) {
     return draft.api;
@@ -291,9 +319,12 @@ const resolveProviderApi = (
     return existingProvider.api;
   }
 
-  return draft.provider === "ollama" || baseURL !== undefined
-    ? "openai-completions"
-    : undefined;
+  const needsOpenAiCompatApi =
+    draft.provider === "ollama" ||
+    draft.provider === "custom" ||
+    findProvider(draft.provider) === undefined;
+
+  return needsOpenAiCompatApi ? "openai-completions" : undefined;
 };
 
 const buildProviderEntry = (
@@ -301,7 +332,7 @@ const buildProviderEntry = (
   draft: OnboardingDraft
 ): ProviderConfig => {
   const baseURL = resolveProviderBaseUrl(existingProvider, draft);
-  const api = resolveProviderApi(existingProvider, draft, baseURL);
+  const api = resolveProviderApi(existingProvider, draft);
 
   const needsModelEntry =
     draft.provider === "ollama" ||

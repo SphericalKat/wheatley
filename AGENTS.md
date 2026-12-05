@@ -85,6 +85,11 @@ Ultracite (`oxlint` and `oxfmt`) enforces most format and lint rules automatical
 - Do not commit `.only` or `.skip` in tests.
 - Keep test suites flat and avoid deep `describe` levels.
 
+## Review and engineering scope
+
+- Focus on problems that matter from a user perspective: real bugs, broken flows, data loss, and usability friction.
+- Skip theoretical edge cases, unlikely multi-process races, and unrealistic threat models that add defensive bloat without helping real users.
+
 ## Agent skills
 
 ### Issue tracker
