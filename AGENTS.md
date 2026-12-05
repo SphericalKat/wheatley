@@ -4,13 +4,13 @@ Wheatley is a persistent personal TypeScript AI agent that replaces Hermes and O
 
 ## Runtime and compatibility
 
-- Target **Node.js** `26.5.1` (`.node-version`), not Bun.
+- Target **Node.js** `26.14.0` (`.node-version`), not Bun.
 - Keep compatibility with third-party Node packages, native addons, and MCP servers.
 - If the project needs durable agent state, consider `@earendil-works/pi-durable`.
 
 ## Toolchain and entry point
 
-- Use `pnpm` (`12.23.0`) for all package commands.
+- Use `pnpm` (`12.26.0`) for all package commands.
 - Use TypeScript (`^7.0.2`) with ESM (`NodeNext` in `tsconfig.json`), `strict`, and `noUncheckedIndexedAccess`.
 - Keep the entry point in `src/index.ts` and compile to `dist/index.js`.
 - Follow `oxlint.config.ts`, which extends `ultracite/oxlint/core` and `ultracite/oxlint/anti-slop` with `typeAware: true` (`ultracite` `8.3.1`).

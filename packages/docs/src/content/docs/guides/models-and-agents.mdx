@@ -20,16 +20,14 @@ Add your API key to `~/.wheatley/secrets.yaml`, configure `~/.wheatley/config.ya
     ```yaml
     version: 1
 
-    providers:
+    provider:
       anthropic:
-        apiKey:
-          secret: ANTHROPIC_API_KEY
+        options:
+          apiKey: "{env:ANTHROPIC_API_KEY}"
 
     agents:
       default:
-        model:
-          provider: anthropic
-          id: claude-sonnet-5-5
+        model: anthropic/claude-sonnet-5-5
     ```
   </TabItem>
 
@@ -39,16 +37,14 @@ Add your API key to `~/.wheatley/secrets.yaml`, configure `~/.wheatley/config.ya
     ```yaml
     version: 1
 
-    providers:
+    provider:
       openai:
-        apiKey:
-          secret: OPENAI_API_KEY
+        options:
+          apiKey: "{env:OPENAI_API_KEY}"
 
     agents:
       default:
-        model:
-          provider: openai
-          id: gpt-5.4-mini
+        model: openai/gpt-5.4-mini
     ```
   </TabItem>
 
@@ -58,16 +54,14 @@ Add your API key to `~/.wheatley/secrets.yaml`, configure `~/.wheatley/config.ya
     ```yaml
     version: 1
 
-    providers:
+    provider:
       google:
-        apiKey:
-          secret: GOOGLE_API_KEY
+        options:
+          apiKey: "{env:GOOGLE_API_KEY}"
 
     agents:
       default:
-        model:
-          provider: google
-          id: gemini-2.5-pro
+        model: google/gemini-2.5-pro
     ```
   </TabItem>
 
@@ -77,58 +71,52 @@ Add your API key to `~/.wheatley/secrets.yaml`, configure `~/.wheatley/config.ya
     ```yaml
     version: 1
 
-    providers:
+    provider:
       openrouter:
-        apiKey:
-          secret: OPENROUTER_API_KEY
+        options:
+          apiKey: "{env:OPENROUTER_API_KEY}"
 
     agents:
       default:
-        model:
-          provider: openrouter
-          id: anthropic/claude-sonnet-4
+        model: openrouter/anthropic/claude-sonnet-4
     ```
   </TabItem>
 
   <TabItem label="Custom proxy">
-    To route requests through an OpenAI-compatible gateway (such as LiteLLM or a self-hosted proxy), set `baseUrl` on the `openai` provider and pick an OpenAI model ID recognized by Wheatley:
+    To route requests through an OpenAI-compatible gateway (such as LiteLLM or a self-hosted proxy), set `options.baseURL` on the `openai` provider and pick an OpenAI model ID recognized by Wheatley:
 
     ```yaml
     version: 1
 
-    providers:
+    provider:
       openai:
-        baseUrl: https://llm.example.com/v1
-        apiKey:
-          secret: OPENAI_API_KEY
+        options:
+          baseURL: https://llm.example.com/v1
+          apiKey: "{env:OPENAI_API_KEY}"
 
     agents:
       default:
-        model:
-          provider: openai
-          id: gpt-5.4-mini
+        model: openai/gpt-5.4-mini
     ```
   </TabItem>
 </Tabs>
 
 ### Reasoning effort and concurrency limits
 
-- **Reasoning effort**: For models that support extended thinking, set `model.thinking` to `off`, `low`, `medium`, or `high`.
-- **Rate-limit protection**: If multiple assistants share one provider key, set `maxConcurrent` under that provider to cap simultaneous requests.
+- **Reasoning effort**: For models that support extended thinking, set the agent's `thinking` to `off`, `low`, `medium`, or `high`.
+- **Rate-limit protection**: If multiple assistants share one provider key, set `options.maxConcurrent` under that provider to cap simultaneous requests.
 
 ```yaml
-providers:
+provider:
   anthropic:
-    apiKey:
-      secret: ANTHROPIC_API_KEY
-    maxConcurrent: 4
+    options:
+      apiKey: "{env:ANTHROPIC_API_KEY}"
+      maxConcurrent: 4
 
 agents:
   default:
-    model:
-      provider: anthropic
-      id: claude-sonnet-5-5
-      thinking: medium
+    model: anthropic/claude-sonnet-5-5
+    thinking: medium
 ```
 
 ## Run multiple assistants
@@ -138,27 +126,23 @@ Every entry under `agents:` is completely isolated, with its own model, instruct
 ```yaml
 version: 1
 
-providers:
+provider:
   anthropic:
-    apiKey:
-      secret: ANTHROPIC_API_KEY
+    options:
+      apiKey: "{env:ANTHROPIC_API_KEY}"
   openai:
-    apiKey:
-      secret: OPENAI_API_KEY
+    options:
+      apiKey: "{env:OPENAI_API_KEY}"
 
 agents:
   personal:
     instructions: Keep replies short, clear, and practical.
     maxConcurrentRuns: 2
-    model:
-      provider: anthropic
-      id: claude-sonnet-5-5
+    model: anthropic/claude-sonnet-5-5
 
   research:
     instructions: Verify facts carefully and cite primary sources.
-    model:
-      provider: openai
-      id: gpt-5.4-mini
+    model: openai/gpt-5.4-mini
 ```
 
 ### Selecting an assistant in the CLI

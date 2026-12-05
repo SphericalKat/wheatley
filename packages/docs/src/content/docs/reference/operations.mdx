@@ -5,6 +5,17 @@ description: Run Wheatley automatically on login, upgrade to new releases, and r
 
 import { Aside, Steps } from "@astrojs/starlight/components";
 
+## Check your deployment's health
+
+`wheatley doctor` checks your Node.js version, Deployment home and `secrets.yaml` permissions, `config.yaml` schema, referenced secrets, assistant folders, model resolution, live provider connectivity, daemon port, and background service status:
+
+```bash
+wheatley doctor
+wheatley doctor --fix       # repair safe issues, such as secrets.yaml permissions
+wheatley doctor --offline   # skip network checks
+wheatley doctor --json      # machine-readable output
+```
+
 ## Run Wheatley as a background service
 
 `wheatley service` sets up a user-level background service using `systemd --user` on Linux and `launchd` on macOS, so Wheatley starts automatically when you log in:
