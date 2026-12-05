@@ -33,20 +33,18 @@ webhooks:
   host: 127.0.0.1
   port: 8788
 
-providers:
+provider:
   anthropic:
-    apiKey:
-      secret: ANTHROPIC_API_KEY
-    maxConcurrent: 4
+    options:
+      apiKey: "{env:ANTHROPIC_API_KEY}"
+      maxConcurrent: 4
 
 agents:
   default:
     instructions: Keep replies concise and helpful.
     approvalTimeout: 15m
-    model:
-      provider: anthropic
-      id: claude-sonnet-5-5
-      thinking: medium
+    model: anthropic/claude-sonnet-5-5
+    thinking: medium
 ```
 
 ## Controlling what your assistant can do (`permissionPolicy`)

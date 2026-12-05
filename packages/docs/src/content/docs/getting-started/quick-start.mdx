@@ -1,6 +1,6 @@
 ---
 title: Quick start
-description: Initialize Wheatley, add an API key, and have your first conversation.
+description: Run the setup wizard, check your setup, and have your first conversation.
 ---
 
 import { Aside, Steps } from "@astrojs/starlight/components";
@@ -9,27 +9,27 @@ In a few minutes, you will have Wheatley running locally with both a terminal ch
 
 <Steps>
 
-1. **Initialize your Wheatley folder**
+1. **Run the setup wizard**
 
-   Run `wheatley init`. By default, this creates `~/.wheatley` (or `$WHEATLEY_HOME` if set) with `config.yaml`, `secrets.yaml`, and a workspace for your first assistant (`default`). It never overwrites an existing `config.yaml`.
+   Run `wheatley onboard` (or just run `wheatley` on a fresh machine, which starts onboarding automatically). By default, this creates `~/.wheatley` (or `$WHEATLEY_HOME` if set) with `config.yaml`, `secrets.yaml`, and a workspace for your first assistant (`default`).
 
    ```bash
-   wheatley init
+   wheatley onboard
    ```
 
-   <Aside type="tip" title="Using another provider or folder">
-     Pass `--provider`, `--model`, `--agent`, or `--home` to customize the initial setup, for example `wheatley init --provider openai --model gpt-5.4-mini`.
+   The wizard detects provider API keys in your environment, lets you choose a provider and model, saves your key to `secrets.yaml` (mode `0600`), and can install the background service.
+
+   <Aside type="tip" title="Scripted setup">
+     For non-interactive setup, run `wheatley init`, which never overwrites an existing `config.yaml`. Pass `--provider`, `--model`, `--agent`, or `--home` to customize it, for example `wheatley init --provider openai --model gpt-5.4-mini`. Then set the key in `~/.wheatley/secrets.yaml` (for example `ANTHROPIC_API_KEY: sk-ant-...`). `wheatley onboard --non-interactive` also accepts `--api-key`, `--api-key-env`, `--base-url`, and `--skip-verify`.
    </Aside>
 
-2. **Add your API key**
+2. **Check your setup**
 
-   Open `~/.wheatley/secrets.yaml` and add the key for your provider (for the default Anthropic setup):
-
-   ```yaml
-   ANTHROPIC_API_KEY: sk-ant-...
+   ```bash
+   wheatley doctor
    ```
 
-   See [Configuration](/wheatley/reference/configuration/) for environment variable overrides and secret handling.
+   `wheatley doctor` checks your Node.js version, `config.yaml`, secrets, model resolution, provider connectivity, and daemon port. Pass `--fix` to repair safe issues, `--offline` to skip network checks, or `--json` for machine-readable output. See [Configuration](/wheatley/reference/configuration/) for environment variable overrides and secret handling.
 
 3. **Start chatting**
 
