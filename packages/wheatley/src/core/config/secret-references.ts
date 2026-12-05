@@ -1,4 +1,9 @@
-import { apiKeySecretName, isJsonValue } from "@wheatley-ai/protocol";
+import {
+  apiKeySecretName,
+  decode,
+  isJsonValue,
+  SecretNameSchema,
+} from "@wheatley-ai/protocol";
 import type {
   DeploymentConfig,
   JsonValue,
@@ -92,6 +97,25 @@ const addProviderReferences = (
   }
 };
 
+/** Collects secret names referenced by one Frontend Binding, including Discord's `tokenSecret` string field. */
+const frontendSecretNames = (
+  type: string,
+  config: JsonValue | null
+): string[] => {
+  const names = secretNamesIn(config);
+
+  if (
+    type === "discord" &&
+    isRecord(config) &&
+    isSecretName(config.tokenSecret) &&
+    decode(SecretNameSchema, config.tokenSecret).ok
+  ) {
+    names.push(config.tokenSecret);
+  }
+
+  return names;
+};
+
 /**
  * Lists the config entries that refer to each secret: provider API keys, Frontend Binding, MCP Server, and Plugin
  * config. Trigger token secrets live in `agent.sqlite`, so the Trigger module reports them.
@@ -107,7 +131,10 @@ export const secretReferences = (
     for (const binding of agentConfig.frontends ?? []) {
       add(
         references,
-        secretNamesIn(isJsonValue(binding.config) ? binding.config : null),
+        frontendSecretNames(
+          binding.type,
+          isJsonValue(binding.config) ? binding.config : null
+        ),
         {
           agent,
           id: binding.id,

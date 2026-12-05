@@ -120,6 +120,7 @@ describe("service spec", () => {
       env: { PATH: bin },
       execPath: process.execPath,
       homeDir: "/home/kat/.wheatley",
+      userHome: "/home/kat",
     });
 
     expect(result.command).toStrictEqual([

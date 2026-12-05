@@ -56,8 +56,9 @@ print_banner() {
   printf '\n'
   printf '%sTo start:%s\n' "$MUTED" "$NC"
   printf '\n'
-  printf 'wheatley init  %s# Configure your model and provider%s\n' "$MUTED" "$NC"
-  printf 'wheatley       %s# Start chatting%s\n' "$MUTED" "$NC"
+  printf 'wheatley onboard  %s# Interactive setup wizard%s\n' "$MUTED" "$NC"
+  printf 'wheatley          %s# Start chatting (runs onboarding automatically on first run)%s\n' "$MUTED" "$NC"
+  printf 'wheatley doctor   %s# Check configuration, credentials, and daemon health%s\n' "$MUTED" "$NC"
   printf '\n'
   printf '%sFor more information visit %s%s\n' "$MUTED" "$NC" "$DOCS_URL"
   printf '\n'

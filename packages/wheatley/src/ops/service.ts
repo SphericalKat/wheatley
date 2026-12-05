@@ -6,6 +6,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -230,6 +231,8 @@ export interface ServiceSpecInput {
   /** The `bin` script to run if `PATH` has no `wheatley` executable. */
   readonly binScript: string;
   readonly drainTimeoutMs?: number;
+  /** The user's home directory, used to detect whether `homeDir` overrides the default `~/.wheatley`. */
+  readonly userHome?: string;
 }
 
 /**
@@ -258,7 +261,13 @@ export const resolveServiceSpec = async (
       ? [path.join(nodeDir, path.basename(input.execPath)), input.binScript]
       : [executable];
 
-  const hasHomeOverride = envValue(input.env, HOME_ENV) !== undefined;
+  const defaultHome = path.resolve(
+    path.join(input.userHome ?? homedir(), ".wheatley")
+  );
+
+  const hasHomeOverride =
+    envValue(input.env, HOME_ENV) !== undefined ||
+    path.resolve(input.homeDir) !== defaultHome;
 
   const pathValue = searchPath.join(path.delimiter);
 

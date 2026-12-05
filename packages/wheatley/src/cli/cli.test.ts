@@ -344,14 +344,15 @@ describe("wheatley chat", () => {
     await expect(isDaemonRunning(standalone)).resolves.toBe(false);
   });
 
-  it("reports a startup failure when no daemon listens and the home has no config", async () => {
+  it("reports missing config and suggests onboarding when no daemon listens and the home has no config", async () => {
     const emptyHome = path.join(home.dir, "uninitialized");
     const terminal = scriptedIo(["hello"]);
 
     const code = await runCli(["--home", emptyHome], terminal.io);
 
     expect(code).toBe(1);
-    expect(terminal.stderr()).toContain("Cannot start the Wheatley daemon:");
+    expect(terminal.stderr()).toContain("No config.yaml found");
+    expect(terminal.stderr()).toContain("wheatley onboard");
   });
 });
 
