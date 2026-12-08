@@ -16,11 +16,6 @@ export {
 } from "./delivery-error.js";
 
 export type {
-  ApprovalDecision,
-  ApprovalOutcome,
-  ApprovalRequestedDelivery,
-  ApprovalResolution,
-  ApprovalResolvedDelivery,
   Attachment,
   AvailableModel,
   Delivery,
@@ -30,7 +25,6 @@ export type {
   FrontendContext,
   FrontendSink,
   InboundCommand,
-  InboundDecision,
   InboundMessage,
   MessageDelivery,
   MessageSource,

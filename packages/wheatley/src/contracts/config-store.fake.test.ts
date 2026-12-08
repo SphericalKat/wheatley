@@ -60,22 +60,6 @@ describe("InMemoryConfigStore", () => {
       []
     );
   });
-
-  it("prepends a permission rule once", async () => {
-    const store = new InMemoryConfigStore(config);
-    const rule = { action: "allow", tool: "shell" } as const;
-
-    await store.prependPermissionRule("home", rule);
-    const { config: saved } = await store.prependPermissionRule("home", rule);
-
-    expect(saved.agents.home?.permissionPolicy).toStrictEqual([rule]);
-
-    const error = await catchSeamError(
-      async () => await store.prependPermissionRule("nobody", rule)
-    );
-
-    expect(error.code).toBe("agent_not_found");
-  });
 });
 
 describe("InMemorySecretStore", () => {

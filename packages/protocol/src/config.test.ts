@@ -8,7 +8,6 @@ import { describe, expect, it } from "vitest";
 const validConfig = {
   agents: {
     home: {
-      approvalTimeout: null,
       frontends: [
         {
           config: { allowedChatIds: ["123"] },
@@ -24,10 +23,6 @@ const validConfig = {
         },
       },
       model: "anthropic/claude-sonnet-5",
-      permissionPolicy: [
-        { action: "allow", tool: "read_file" },
-        { action: "ask", tool: "mcp:github:*" },
-      ],
     },
   },
   provider: {
@@ -109,17 +104,13 @@ describe("DeploymentConfigSchema", () => {
     expect(decoded).toMatchObject({ ok: false });
   });
 
-  it("accepts rules for MCP Tool names with uppercase letters, dots, and hyphens", () => {
+  it("accepts optional codemode toggle on an Agent", () => {
     const decoded = decode(DeploymentConfigSchema, {
       ...validConfig,
       agents: {
         home: {
           ...validConfig.agents.home,
-          permissionPolicy: [
-            { action: "allow", tool: "mcp:context7:resolve-library-id" },
-            { action: "ask", tool: "mcp:github:getIssue" },
-            { action: "deny", tool: "mcp:browser:browser.*" },
-          ],
+          codemode: false,
         },
       },
     });

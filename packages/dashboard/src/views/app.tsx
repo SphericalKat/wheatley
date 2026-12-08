@@ -70,8 +70,8 @@ const Sidebar = ({ agent }: { readonly agent: string | null }) => {
   const navigate = useNavigate();
   const connection = useStore(client.state);
   const agents = agentNames(useStore(deployment.state));
-  const { approvals, deliveries } = useStore(inbox.state);
-  const inboxCount = approvals.length + deliveries.length;
+  const { deliveries } = useStore(inbox.state);
+  const inboxCount = deliveries.length;
   const agentPath = useAgentPath() ?? "/agents/$agent/chat";
 
   return (

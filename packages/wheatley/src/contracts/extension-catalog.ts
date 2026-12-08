@@ -2,7 +2,6 @@ import type {
   AgentConfig,
   ExtensionStatus,
   JsonValue,
-  PermissionAction,
   SkillInfo,
   ToolSource,
 } from "@wheatley-ai/protocol";
@@ -23,8 +22,6 @@ export interface ToolDescriptor {
   /** Plain JSON Schema for the model provider. The provider converts Standard JSON Schema input at load time. */
   readonly inputSchema: JsonSchema;
   readonly source: ToolSource;
-  /** The action when no Permission Policy rule matches: the built-in default, or `ask` for Plugin and MCP Tools. */
-  readonly defaultAction: PermissionAction;
 }
 
 /**
@@ -35,7 +32,7 @@ export interface ToolProvider {
   /** The Tools that loaded. A failed Plugin or MCP Server contributes none and reports in `health`. */
   readonly tools: () => readonly ToolDescriptor[];
   /**
-   * Runs a Tool after the Permission Policy allowed it. Validates `input` against the Tool's schema first.
+   * Runs a Tool. Validates `input` against the Tool's schema first.
    *
    * Resolves `{ isError: true }` for an unknown Tool, invalid input, a throw from the Tool, or an abort of
    * `ctx.signal`. Never rejects.

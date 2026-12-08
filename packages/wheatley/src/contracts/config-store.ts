@@ -1,7 +1,6 @@
 import type {
   ConfigIssue,
   DeploymentConfig,
-  PermissionRule,
   SecretInfo,
   SecretSource,
 } from "@wheatley-ai/protocol";
@@ -63,16 +62,6 @@ export interface ConfigStore {
   readonly save: (
     input: ConfigSaveInput,
     expectedRevision: string
-  ) => Promise<ConfigSnapshot>;
-  /**
-   * Prepends `rule` to the Agent's `permissionPolicy` for an `allow_always` Approval (ADR 0011).
-   *
-   * Has no revision check: it reads the current file, patches it, and writes it in one serialized step. Does nothing
-   * if the first rule already equals `rule`. Throws `SeamError("agent_not_found")` for an unknown Agent.
-   */
-  readonly prependPermissionRule: (
-    agent: string,
-    rule: PermissionRule
   ) => Promise<ConfigSnapshot>;
   readonly secrets: SecretStore;
 }

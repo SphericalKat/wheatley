@@ -120,20 +120,7 @@ export const BlockActionsSchema = Type.Object({
 
 export type BlockActions = Static<typeof BlockActionsSchema>;
 
-/** The Slack message that shows one Approval prompt. */
-export const ApprovalRecordSchema = Type.Object({
-  channel: NonEmpty,
-  chatId: NonEmpty,
-  inputPreview: Type.String(),
-  resolved: Type.Boolean(),
-  toolName: Type.String(),
-  ts: NonEmpty,
-});
-
-export type ApprovalRecord = Static<typeof ApprovalRecordSchema>;
-
 /** The state file of one binding. */
 export const StateFileSchema = Type.Object({
-  approvals: Type.Record(Type.String(), ApprovalRecordSchema),
   threads: Type.Array(Type.String()),
 });

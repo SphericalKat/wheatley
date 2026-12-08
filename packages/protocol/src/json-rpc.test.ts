@@ -185,15 +185,13 @@ describe("decodeServerMessage", () => {
   it("decodes an event notification", () => {
     const payload = {
       agent: "home",
-      approvalId: "ap-1",
-      decision: "allow_once",
-      resolvedBy: "Ana",
+      state: "running",
     } as const;
 
     expect(
-      decodeServerMessage(encodeEvent("approval.resolved", payload), noPending)
+      decodeServerMessage(encodeEvent("agent.status", payload), noPending)
     ).toStrictEqual({
-      event: { name: "approval.resolved", payload },
+      event: { name: "agent.status", payload },
       kind: "event",
     });
   });

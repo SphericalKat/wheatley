@@ -1,4 +1,4 @@
-import type { PendingApproval, RpcEvent } from "@wheatley-ai/protocol";
+import type { RpcEvent } from "@wheatley-ai/protocol";
 
 import { CLI_CHAT_ID } from "../core/agent/agent.js";
 import { CLI_BINDING_ID } from "../core/config/validate.js";
@@ -11,12 +11,11 @@ export const isCliChatRun = (event: RpcEvent): boolean =>
   event.payload.run.origin.chatId === CLI_CHAT_ID;
 
 /**
- * Tracks the Runs of the CLI Chat and its open Approvals while the chat runs. A sent message counts as busy until the
+ * Tracks the Runs of the CLI Chat while the chat runs. A sent message counts as busy until the
  * Agent's echo of it names its Run. The echo and the Run events can arrive before or after the `chat.send` response
  * is handled, so every step works in any order.
  */
 export class ChatState {
-  readonly approvals: PendingApproval[] = [];
   readonly #waiting = new Set<string>();
   readonly #echoed = new Set<string>();
   readonly #active = new Set<string>();
@@ -26,16 +25,6 @@ export class ChatState {
   constructor() {
     this.#idle.resolve(undefined);
   }
-
-  readonly removeApproval = (approvalId: string): void => {
-    const index = this.approvals.findIndex(
-      (approval) => approval.approvalId === approvalId
-    );
-
-    if (index !== -1) {
-      this.approvals.splice(index, 1);
-    }
-  };
 
   /** This chat sent a message. */
   readonly sent = (messageId: string): void => {
@@ -102,10 +91,6 @@ export class ChatState {
 export const track = (state: ChatState, event: RpcEvent): void => {
   if (event.name === "chat.message" && event.payload.message.role === "user") {
     state.echoed(event.payload.message.messageId, event.payload.message.runId);
-  } else if (event.name === "approval.requested") {
-    state.approvals.push(event.payload.approval);
-  } else if (event.name === "approval.resolved") {
-    state.removeApproval(event.payload.approvalId);
   } else if (isCliChatRun(event) && event.name === "run.started") {
     state.started(event.payload.run.runId);
   } else if (isCliChatRun(event) && event.name === "run.finished") {

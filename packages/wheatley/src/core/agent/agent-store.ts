@@ -125,7 +125,6 @@ const optionalNumber = (row: Row, column: string): number | undefined => {
 
 const isRunStatus = (value: string): value is RunStatus =>
   value === "running" ||
-  value === "waiting_approval" ||
   value === "completed" ||
   value === "failed" ||
   value === "stopped";
@@ -355,23 +354,12 @@ export class AgentStore {
       .run(submissionId, runId);
   };
 
-  /** Moves an active Run between `running` and `waiting_approval`. Resolves `false` if the Run already ended. */
-  readonly setActiveStatus = (
-    runId: string,
-    status: "running" | "waiting_approval"
-  ): boolean =>
-    this.#db
-      .prepare(
-        "UPDATE core_runs SET status = ? WHERE run_id = ? AND status IN ('running', 'waiting_approval') AND status <> ?"
-      )
-      .run(status, runId, status).changes > 0;
-
   /** Ends an active Run. Resolves `false` if it already ended. */
   readonly endRun = (runId: string, end: RunEnd): boolean =>
     this.#db
       .prepare(
         `UPDATE core_runs SET status = ?, ended_at = ?, error = ?, input_tokens = ?, output_tokens = ?, cost_usd = ?
-         WHERE run_id = ? AND status IN ('running', 'waiting_approval')`
+         WHERE run_id = ? AND status = 'running'`
       )
       .run(
         end.status,
@@ -391,12 +379,10 @@ export class AgentStore {
     return row === undefined ? undefined : this.#storedRun(row);
   };
 
-  /** Runs that are `running` or `waiting_approval`, oldest first. */
+  /** Runs that are `running`, oldest first. */
   readonly activeRuns = (): StoredRun[] =>
     this.#db
-      .prepare(
-        "SELECT * FROM core_runs WHERE status IN ('running', 'waiting_approval') ORDER BY seq"
-      )
+      .prepare("SELECT * FROM core_runs WHERE status = 'running' ORDER BY seq")
       .all()
       .map((row) => this.#storedRun(row));
 
@@ -416,9 +402,7 @@ export class AgentStore {
             "seq"
           );
 
-    const status = options.activeOnly
-      ? "AND status IN ('running', 'waiting_approval')"
-      : "";
+    const status = options.activeOnly ? "AND status = 'running'" : "";
 
     return this.#db
       .prepare(

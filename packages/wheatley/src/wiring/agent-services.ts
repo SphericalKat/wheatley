@@ -1,15 +1,11 @@
 import type { AgentConfig } from "@wheatley-ai/protocol";
 
-import { createApprovalGate } from "../approvals/gate.js";
-import { approvalsModule } from "../approvals/module.js";
-import { createApprovalsRpc } from "../approvals/rpc.js";
 import type { ConfigStore } from "../contracts/config-store.js";
 import type { DeliveryOutbox } from "../contracts/delivery-outbox.js";
 import { SeamError } from "../contracts/errors.js";
 import { migrationNamespace } from "../contracts/module.js";
 import type { TriggerRuntime } from "../contracts/trigger-runtime.js";
 import type { HostedModule } from "../core/agent/agent.js";
-import type { ApprovalGateFactory } from "../core/agent/policy-gate.js";
 import { CLI_BINDING_ID } from "../core/config/validate.js";
 import type { AgentServices } from "../core/deployment.js";
 import type { EventBus } from "../core/events.js";
@@ -23,6 +19,30 @@ import type { RegisterFrontendRoute } from "./frontend-host.js";
 
 /** The migration namespace of the Frontend host. It owns no tables: bindings keep state in their `dataDir`. */
 const FRONTENDS_NAMESPACE = "frontends";
+
+/**
+ * Retired `approvals` migration history so existing `agent.sqlite` files that ran v1 still pass migration validation
+ * without failing with `newer_schema`.
+ */
+const RETIRED_APPROVALS_MODULE: HostedModule = {
+  migrations: {
+    migrations: [
+      {
+        name: "create approvals, waiters, and grants",
+        up: () => {
+          // Retired namespace: no-op for fresh databases.
+        },
+        version: 1,
+      },
+    ],
+    namespace: "approvals",
+  },
+  mount: async () => {
+    await Promise.resolve();
+
+    return { rpc: {} };
+  },
+};
 
 /** What the Agent modules need from the Deployment. */
 export interface AgentServicesDeps {
@@ -100,15 +120,6 @@ export const createAgentServices =
       },
     };
 
-    const approvalsRpcModule: HostedModule = {
-      migrations: migrationNamespace(approvalsModule),
-      mount: async (_ctx, host) => {
-        await Promise.resolve();
-
-        return { rpc: createApprovalsRpc(host.approvals) };
-      },
-    };
-
     const memoryHosted: HostedModule = {
       migrations: migrationNamespace(memoryModule),
       mount: async (ctx, host) => {
@@ -163,32 +174,9 @@ export const createAgentServices =
       mount: frontends.mount,
     };
 
-    const approvals: ApprovalGateFactory = (host) =>
-      createApprovalGate(
-        {
-          agentName: host.agentName,
-          clock: host.clock,
-          db: host.db,
-          events: host.events,
-          log: host.log,
-        },
-        {
-          config: deps.config,
-          defaultAction: host.defaultAction,
-          outbox: {
-            enqueue: async (item) => await requireOutbox().enqueue(item),
-          },
-          policy: host.policy,
-          secrets: deps.config.secrets,
-          timeoutMs: host.timeoutMs,
-          wake: host.wake,
-        }
-      );
-
     const { migrateAgent } = deps;
 
     return {
-      approvals,
       isDeliverySuppressed: async (runId) =>
         (await apis.triggers?.runtime.isDeliverySuppressed(runId)) ?? false,
       memory: {
@@ -211,7 +199,7 @@ export const createAgentServices =
             },
       modules: [
         outboxModule,
-        approvalsRpcModule,
+        RETIRED_APPROVALS_MODULE,
         memoryHosted,
         triggersHosted,
         frontendsHosted,

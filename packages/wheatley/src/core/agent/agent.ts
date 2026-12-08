@@ -5,7 +5,6 @@ import type { DatabaseSync } from "node:sqlite";
 
 import type { Models } from "@earendil-works/pi-ai";
 import {
-  parseDuration,
   parseModelId,
   TOOL_INPUT_PREVIEW_MAX_LENGTH,
   TOOL_OUTPUT_PREVIEW_MAX_LENGTH,
@@ -32,7 +31,6 @@ import type {
   ToolResult,
 } from "@wheatley-ai/sdk";
 
-import type { ApprovalGate } from "../../contracts/approval-gate.js";
 import type {
   DeliveryOutbox,
   OutboxEntry,
@@ -76,13 +74,10 @@ import type { RunDelivery } from "./agent-store.js";
 import { openPiAdapter } from "./pi-adapter.js";
 import type {
   PiAdapter,
-  PiGateVerdict,
   PiModelChoice,
   PiRunOutcome,
   PiToolCall,
 } from "./pi-adapter.js";
-import { createPolicyOnlyGate, evaluatePolicy } from "./policy-gate.js";
-import type { ApprovalGateFactory } from "./policy-gate.js";
 
 /** The Chat ID of the CLI Chat, which the dashboard shares (ADR 0007). */
 export const CLI_CHAT_ID = "default";
@@ -93,13 +88,10 @@ export const CLI_CHAT: ChatKey = {
   chatId: CLI_CHAT_ID,
 };
 
-/** The default Approval timeout (ADR 0011). */
-export const DEFAULT_APPROVAL_TIMEOUT = "15m";
-
 /** The default limit of concurrent Runs of one Agent without `maxConcurrentRuns`. */
 export const DEFAULT_MAX_CONCURRENT_RUNS = 4;
 
-/** The time limit of one Tool call (ADR 0006). The Approval wait and the wait for a Tool slot do not count. */
+/** The time limit of one Tool call (ADR 0006). The wait for a Tool slot does not count. */
 export const TOOL_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** The most Tool calls that one Agent runs at the same time (ADR 0006). Later calls wait for a slot. */
@@ -146,7 +138,6 @@ const deliveryFor = (
 export interface AgentHost {
   readonly maintenance: MaintenanceRunner;
   readonly triggers: TriggerRunner;
-  readonly approvals: ApprovalGate;
   /** The Agent's chat entry points for Frontend Bindings. They throw `agent_unavailable` until the Harness opens. */
   readonly chat: Pick<Agent, "send" | "command">;
   /** The Plugins, MCP Servers, Skills, and Frontends from the `ExtensionCatalog`, without module Tools. */
@@ -192,8 +183,6 @@ export interface AgentOptions {
   readonly events: EventSink;
   readonly log: Logger;
   readonly clock: Clock;
-  /** Creates the Approval gate. Without it, the Agent denies every `ask` Tool. */
-  readonly approvals?: ApprovalGateFactory;
   /** The outbox for replies to Chats other than the CLI Chat. Without it, the Agent logs and drops such replies. */
   readonly outbox?: Pick<DeliveryOutbox, "enqueue">;
   /** The Memory snapshot prompt, the pre-compaction flush, and the Conversation archive (ADR 0009). */
@@ -238,11 +227,6 @@ interface ActiveRun {
 interface RunLookup {
   readonly runId: string;
   readonly run: ActiveRun | undefined;
-}
-
-/** Holds the adapter of the Harness once it is open. */
-interface AdapterHolder {
-  adapter: PiAdapter | undefined;
 }
 
 /** A Run to start. */
@@ -362,7 +346,6 @@ export class Agent {
   /** The catalog extensions, merged with module Tools once the modules mount. */
   #extensions: AgentExtensions;
   readonly #moduleFrontends: (() => readonly BindingStatus[])[] = [];
-  readonly #gate: ApprovalGate;
   readonly #runSlots: ConcurrencyGate;
   readonly #toolSlots = new ConcurrencyGate(() => MAX_CONCURRENT_TOOL_CALLS);
   readonly #workspaceDir: string;
@@ -378,15 +361,13 @@ export class Agent {
   private constructor(
     options: AgentOptions,
     db: DatabaseSync,
-    extensions: AgentExtensions,
-    gate: ApprovalGate
+    extensions: AgentExtensions
   ) {
     this.name = options.name;
     this.#options = options;
     this.#db = db;
     this.#store = new AgentStore(db, options.name);
     this.#extensions = extensions;
-    this.#gate = gate;
     this.#workspaceDir = path.join(options.agentDir, WORKSPACE_DIR);
     this.#runSlots = new ConcurrencyGate(
       () => options.config.maxConcurrentRuns ?? DEFAULT_MAX_CONCURRENT_RUNS
@@ -426,45 +407,14 @@ export class Agent {
         signal: abort.signal,
       });
 
-      // The gate exists before the Harness, and the Harness's wake exists after it, so the gate wakes through this.
-      const harness: AdapterHolder = { adapter: undefined };
-
-      const { approvalTimeout } = options.config;
-
-      const timeout =
-        approvalTimeout === undefined
-          ? DEFAULT_APPROVAL_TIMEOUT
-          : approvalTimeout;
-
-      const gateFactory = options.approvals ?? createPolicyOnlyGate;
-
-      const gate = gateFactory({
-        agentName: options.name,
-        clock: options.clock,
-        db,
-        // Module Tools join the Tool list once the modules mount, so this reads the Agent's list when it exists.
-        defaultAction: (toolName) =>
-          (agent === undefined ? extensions : agent.#extensions)
-            .tools()
-            .find((tool) => tool.name === toolName && tool.source === "builtin")
-            ?.defaultAction,
-        events: options.events,
-        log: options.log,
-        policy: options.config.permissionPolicy ?? [],
-        timeoutMs: timeout === null ? null : parseDuration(timeout),
-        wake: async (calls) => {
-          await harness.adapter?.wake(calls);
-        },
-      });
-
-      agent = new Agent(options, db, extensions, gate);
+      agent = new Agent(options, db, extensions);
       agent.#stops.push(async () => {
         abort.abort();
         await extensions.close();
       });
       await agent.#mountModules();
 
-      harness.adapter = await agent.#openPi();
+      await agent.#openPi();
       await agent.#syncConversationModels();
       await agent.#startModules();
       agent.#resumeRuns();
@@ -484,11 +434,6 @@ export class Agent {
   /** The JSON-RPC handlers of the hosted modules, in mount order. The core handlers come from `createAgentRpc`. */
   get moduleRpc(): readonly RpcHandlerMap[] {
     return this.#rpc;
-  }
-
-  /** The Agent's `ApprovalGate`. */
-  get approvals(): ApprovalGate {
-    return this.#gate;
   }
 
   /** The Agent's maintenance Run starter (ADR 0009). */
@@ -517,14 +462,9 @@ export class Agent {
     };
   };
 
-  /** The Tools of the Agent with the action of the Permission Policy in `config.yaml`, for `extensions.list`. */
+  /** The Tools of the Agent, for `extensions.list`. */
   readonly tools = (): ToolInfo[] =>
     this.#extensions.tools().map((tool) => ({
-      action: evaluatePolicy(
-        this.#options.config.permissionPolicy ?? [],
-        tool.name,
-        tool.defaultAction
-      ),
       description: tool.description,
       name: tool.name,
       source: tool.source,
@@ -665,7 +605,7 @@ export class Agent {
     return { run: stored.summary, timeline: this.#store.timeline(runId) };
   };
 
-  /** Stops an active Run: cancels its Approvals and stops its Conversation's work. Resolves `false` if it ended. */
+  /** Stops an active Run and stops its Conversation's work. Resolves `false` if it ended. */
   readonly stopRun = async (runId: string): Promise<boolean> => {
     const run = this.#active.get(runId);
 
@@ -674,7 +614,6 @@ export class Agent {
     }
 
     run.controller.abort(new Error("The Run was stopped"));
-    await this.#gate.cancelRun(runId);
 
     // A Run that still waits behind another Run of its Conversation ends when its turn comes, because its signal
     // aborted. Only the Run that drives the Conversation stops the Conversation's work.
@@ -725,7 +664,6 @@ export class Agent {
     };
 
     const host: AgentHost = {
-      approvals: this.#gate,
       chat: { command: this.command, send: this.send },
       extensions: this.#extensions,
       maintenance: this.maintenance,
@@ -810,7 +748,6 @@ export class Agent {
     const pi = await openPiAdapter({
       harnessPath: path.join(this.#options.agentDir, HARNESS_FILE),
       hooks: {
-        checkTool: this.#checkTool,
         executeTool: this.#executeTool,
         onFailed: (error) => {
           this.#options.log.error("The Harness failed", {
@@ -1375,51 +1312,6 @@ export class Agent {
     return { run: this.#active.get(runId), runId };
   };
 
-  readonly #checkTool = async (call: PiToolCall): Promise<PiGateVerdict> => {
-    const { run, runId } = this.#runOf(call.conversationId);
-
-    const verdict = await this.#gate.check({
-      callKey: call.callKey,
-      chat: run?.chat ?? null,
-      conversationId: call.conversationId,
-      input: call.input,
-      interactive: run?.interactive ?? false,
-      runId: runId === "" ? `unknown:${call.conversationId}` : runId,
-      toolName: call.toolName,
-    });
-
-    if (runId !== "") {
-      this.#store.setActiveStatus(
-        runId,
-        verdict.kind === "wait" ? "waiting_approval" : "running"
-      );
-    }
-
-    if (verdict.kind === "wait") {
-      if (
-        runId !== "" &&
-        this.#store.timelineItem(`approval:${verdict.approvalId}`) === undefined
-      ) {
-        this.#store.putTimelineItem(runId, `approval:${verdict.approvalId}`, {
-          approvalId: verdict.approvalId,
-          at: this.#now(),
-          kind: "approval",
-          toolName: call.toolName,
-        });
-      }
-
-      return {
-        expiresAt: verdict.expiresAt,
-        kind: "wait",
-        signalKey: verdict.signalKey,
-      };
-    }
-
-    return verdict.kind === "allow"
-      ? { kind: "allow" }
-      : { kind: "deny", message: verdict.message };
-  };
-
   readonly #executeTool = async (
     call: PiToolCall,
     signal: AbortSignal
@@ -1526,14 +1418,9 @@ export class Agent {
     );
 
   readonly #newConversation = async (chat: ChatKey): Promise<boolean> => {
-    const previous = this.#store.chatConversation(chat.bindingId, chat.chatId);
     const created = await this.#createConversation();
 
     this.#store.setChatConversation(chat.bindingId, chat.chatId, created);
-
-    if (previous !== undefined) {
-      await this.#gate.clearConversationGrants(previous);
-    }
 
     await this.#reply(chat, "Started a new Conversation.");
 

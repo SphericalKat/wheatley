@@ -2,7 +2,6 @@ import { Button } from "@ui-sdk/react/button";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import {
   AgentConfigSchema,
-  PermissionActionSchema,
   decode,
   isJsonValue,
   parseModelId,
@@ -11,8 +10,6 @@ import type {
   AgentConfig,
   ConfigIssue,
   PendingRestart,
-  PermissionAction,
-  PermissionRule,
 } from "@wheatley-ai/protocol";
 import { useEffect, useId, useState } from "react";
 
@@ -35,7 +32,6 @@ import {
   inputClass,
   Notice,
   PageHeader,
-  Panel,
 } from "./ui.js";
 
 type OptionalKey = Exclude<keyof AgentConfig, "model">;
@@ -155,114 +151,6 @@ const PendingRestartBar = ({ agent }: { readonly agent: string }) => {
           Restart {agent}
         </ActionButton>
       )}
-    </div>
-  );
-};
-
-const PolicyEditor = ({
-  onChange,
-  rules,
-}: {
-  readonly rules: readonly PermissionRule[];
-  readonly onChange: (rules: PermissionRule[]) => void;
-}) => {
-  const replace = (index: number, rule: PermissionRule): void => {
-    onChange(
-      rules.map((entry, position) => (position === index ? rule : entry))
-    );
-  };
-
-  const move = (index: number, offset: number): void => {
-    const target = index + offset;
-    const rule = rules[index];
-
-    if (rule === undefined || target < 0 || target >= rules.length) {
-      return;
-    }
-
-    const next = rules.filter((_entry, position) => position !== index);
-
-    next.splice(target, 0, rule);
-    onChange(next);
-  };
-
-  return (
-    <div className="space-y-2">
-      <p className="text-xs text-zinc-500">
-        Rules apply in order. The first rule that matches a Tool wins. Use * as
-        a wildcard, for example mcp:github:*.
-      </p>
-      {rules.map((rule, index) => (
-        // Rules have no IDs. The index is the rule's identity, because order is its meaning.
-        <div className="flex flex-wrap items-center gap-2" key={index}>
-          <input
-            aria-label={`Tool pattern of rule ${index + 1}`}
-            className={`${inputClass} max-w-xs font-mono`}
-            onChange={(event) => {
-              replace(index, { ...rule, tool: event.target.value });
-            }}
-            value={rule.tool}
-          />
-          <select
-            aria-label={`Action of rule ${index + 1}`}
-            className={`${inputClass} max-w-28`}
-            onChange={(event) => {
-              const action = decode(PermissionActionSchema, event.target.value);
-
-              if (action.ok) {
-                replace(index, { ...rule, action: action.value });
-              }
-            }}
-            value={rule.action}
-          >
-            {(["allow", "ask", "deny"] satisfies PermissionAction[]).map(
-              (action) => (
-                <option key={action} value={action}>
-                  {action}
-                </option>
-              )
-            )}
-          </select>
-          <button
-            aria-label={`Move rule ${index + 1} up`}
-            className="px-1 text-sm"
-            onClick={() => {
-              move(index, -1);
-            }}
-            type="button"
-          >
-            ↑
-          </button>
-          <button
-            aria-label={`Move rule ${index + 1} down`}
-            className="px-1 text-sm"
-            onClick={() => {
-              move(index, 1);
-            }}
-            type="button"
-          >
-            ↓
-          </button>
-          <button
-            className="text-sm text-red-600"
-            onClick={() => {
-              onChange(rules.filter((_entry, position) => position !== index));
-            }}
-            type="button"
-          >
-            Remove
-          </button>
-        </div>
-      ))}
-      <button
-        className="text-sm text-indigo-600"
-        onClick={() => {
-          onChange([...rules, { action: "ask", tool: "" }]);
-        }}
-        type="button"
-      >
-        Add rule
-      </button>
     </div>
   );
 };
@@ -413,41 +301,7 @@ const AgentSettings = ({
           value={current.instructions ?? ""}
         />
       </Field>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Field hint="For example 15m. Empty uses 15m." label="Approval timeout">
-          <input
-            className={inputClass}
-            disabled={current.approvalTimeout === null}
-            onChange={(event) => {
-              const { value } = event.target;
-
-              edit(
-                withOptional(
-                  current,
-                  "approvalTimeout",
-                  value === "" ? undefined : value
-                )
-              );
-            }}
-            value={current.approvalTimeout ?? ""}
-          />
-          <label className="mt-1 flex items-center gap-2 text-xs">
-            <input
-              checked={current.approvalTimeout === null}
-              onChange={(event) => {
-                edit(
-                  withOptional(
-                    current,
-                    "approvalTimeout",
-                    event.target.checked ? null : undefined
-                  )
-                );
-              }}
-              type="checkbox"
-            />
-            Approvals never time out
-          </label>
-        </Field>
+      <div className="grid gap-3 sm:grid-cols-2">
         <Field hint="Empty uses the default." label="Concurrent Runs">
           <input
             className={inputClass}
@@ -507,14 +361,6 @@ const AgentSettings = ({
         />
         Consolidate Memory on a schedule
       </label>
-      <Panel title="Permission Policy">
-        <PolicyEditor
-          onChange={(rules) => {
-            edit(withOptional(current, "permissionPolicy", rules));
-          }}
-          rules={current.permissionPolicy ?? []}
-        />
-      </Panel>
       <p className="text-xs text-zinc-500">
         Edit Frontend Bindings, Plugins, MCP Servers, and Skills in the raw YAML
         editor. This form keeps them as they are.

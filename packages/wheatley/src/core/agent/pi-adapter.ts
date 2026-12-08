@@ -7,12 +7,10 @@ import {
   CompactionTask,
   createRegistry,
   defineExtension,
-  defineSignal,
   defineTool,
   Harness,
   hook,
   LiveDoc,
-  ToolTask,
 } from "@earendil-works/pi-durable";
 import type {
   AgentChange,
@@ -23,11 +21,9 @@ import type {
   LiveState,
   SettledSubmissionRecord,
   SubmissionId,
-  TaskId,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { bool, obj } from "@earendil-works/pi-schema";
 import { isJsonValue } from "@wheatley-ai/protocol";
 import type {
   JsonValue,
@@ -37,7 +33,6 @@ import type {
 } from "@wheatley-ai/protocol";
 import type { JsonSchema, Logger, ToolResult } from "@wheatley-ai/sdk";
 
-import type { ParkedCall } from "../../contracts/approval-gate.js";
 import { errorMessage } from "../error-message.js";
 
 const context: Context = BACKGROUND_CONTEXT;
@@ -50,13 +45,6 @@ const FLUSH_FORK_MEMO = "wheatley.flush.fork";
 
 /** The transcript entry of text that Wheatley adds to a Conversation's context without a Run. */
 const CONTEXT_ENTRY_KIND = "wheatley.context";
-
-/** Wakes a Tool call that waits for an Approval. The value carries nothing: the gate reads the decision itself. */
-const ApprovalWake = defineSignal({
-  name: "wheatley.approval.wake",
-  schema: obj({ decided: bool() }),
-  version: 1,
-});
 
 /** Holds the Harness once `Harness.open` resolves. */
 interface HarnessHolder {
@@ -82,21 +70,9 @@ export interface PiToolCall {
   readonly input: JsonValue;
 }
 
-/** What the Agent decides about a Tool call before it runs. */
-export type PiGateVerdict =
-  | { readonly kind: "allow" }
-  | { readonly kind: "deny"; readonly message: string }
-  | {
-      readonly kind: "wait";
-      readonly signalKey: string;
-      readonly expiresAt: number | null;
-    };
-
 /** The Agent callbacks of the adapter. */
 export interface PiAdapterHooks {
-  /** Decides a call. The adapter calls it again after every wake of a parked call. */
-  readonly checkTool: (call: PiToolCall) => Promise<PiGateVerdict>;
-  /** Runs an allowed call. Never rejects: failures are error results. */
+  /** Runs a Tool call. Never rejects: failures are error results. */
   readonly executeTool: (
     call: PiToolCall,
     signal: AbortSignal
@@ -196,16 +172,11 @@ export interface PiAdapter {
     conversationId: string,
     onText: (text: string) => void
   ) => Promise<() => void>;
-  /** Wakes parked Tool calls so that they ask the gate again. Calls that ended meanwhile are skipped. */
-  readonly wake: (calls: readonly ParkedCall[]) => Promise<void>;
   /** Closes the Harness and its storage. */
   readonly close: () => Promise<void>;
 }
 
 const isConversationId = (value: number): value is ConversationId =>
-  Number.isSafeInteger(value) && value >= 0;
-
-const isTaskId = (value: number): value is TaskId =>
   Number.isSafeInteger(value) && value >= 0;
 
 const isSubmissionId = (value: number): value is SubmissionId =>
@@ -325,9 +296,6 @@ export const openPiAdapter = async (
   const toolNames = providerToolNames(options.tools.map((tool) => tool.name));
   const specs = new Map(options.tools.map((tool) => [tool.name, tool]));
 
-  const canonical = (providerName: string): string =>
-    toolNames.get(providerName) ?? providerName;
-
   const tools: ToolRegistration[] = [...toolNames.entries()].flatMap(
     ([providerName, name]) => {
       const spec = specs.get(name);
@@ -443,32 +411,6 @@ export const openPiAdapter = async (
               });
             }
           }
-        },
-      }),
-      hook(ToolTask, {
-        beforeTool: async (call, api) => {
-          const verdict = await hooks.checkTool({
-            callKey: String(api.taskId),
-            conversationId: String(api.conversationId),
-            input: isJsonValue(call.arguments) ? call.arguments : null,
-            toolCallId: call.id,
-            toolName: canonical(call.name),
-          });
-
-          if (verdict.kind === "allow") {
-            return {};
-          }
-
-          if (verdict.kind === "deny") {
-            return { block: verdict.message };
-          }
-
-          return {
-            sleep: {
-              signals: [ApprovalWake.key(verdict.signalKey)],
-              until: verdict.expiresAt ?? undefined,
-            },
-          };
         },
       }),
     ],
@@ -721,32 +663,6 @@ export const openPiAdapter = async (
       return () => {
         observation.detach();
       };
-    },
-    wake: async (calls) => {
-      await Promise.all(
-        calls.map(async (call) => {
-          const taskId = Number(call.callKey);
-
-          if (!isTaskId(taskId)) {
-            return;
-          }
-
-          const result = await harness.signal(
-            taskId,
-            ApprovalWake,
-            call.signalKey,
-            { decided: true },
-            context
-          );
-
-          if (result !== "delivered" && result !== "duplicate") {
-            log.debug("An Approval wake found no parked call", {
-              callKey: call.callKey,
-              result,
-            });
-          }
-        })
-      );
     },
   };
 };

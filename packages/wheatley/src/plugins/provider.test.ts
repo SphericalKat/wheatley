@@ -166,7 +166,6 @@ describe("Plugin loader", () => {
     expect(loaded.health()).toStrictEqual([{ name: "notes", state: "ready" }]);
     expect(loaded.tools()).toStrictEqual([
       {
-        defaultAction: "ask",
         description: "Adds a note",
         inputSchema: {
           additionalProperties: false,

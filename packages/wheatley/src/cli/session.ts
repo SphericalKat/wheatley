@@ -1,7 +1,6 @@
 import path from "node:path";
 
 import { RpcError } from "@wheatley-ai/protocol";
-import type { ApprovalDecision, PendingApproval } from "@wheatley-ai/protocol";
 
 import { readTextIfExists } from "../core/config/atomic-file.js";
 import { CONFIG_FILE_NAME } from "../core/config/config-store.js";
@@ -53,82 +52,6 @@ export const chooseAgent = async (
   throw new Error(
     `Choose an Agent with --agent: ${names.join(", ") || "no Agents exist"}`
   );
-};
-
-const DECISIONS = {
-  a: "allow_always",
-  always: "allow_always",
-  c: "allow_conversation",
-  conversation: "allow_conversation",
-  d: "deny",
-  deny: "deny",
-  o: "allow_once",
-  once: "allow_once",
-} as const satisfies Readonly<Record<string, ApprovalDecision>>;
-
-const isDecisionWord = (word: string): word is keyof typeof DECISIONS =>
-  Object.hasOwn(DECISIONS, word);
-
-/** The question that the CLI shows for an Approval. */
-export const approvalQuestion = (approval: PendingApproval): string =>
-  `Approval needed for ${approval.toolName}\n  input: ${approval.inputPreview}\nAllow? [o]nce, [c]onversation, [a]lways, [d]eny <reason>: `;
-
-/** Parses an answer to `approvalQuestion`, or resolves `undefined` for an answer that is not a decision. */
-export const parseApprovalAnswer = (
-  answer: string
-):
-  | { readonly decision: ApprovalDecision; readonly reason: string | undefined }
-  | undefined => {
-  const [word = "", ...rest] = answer.trim().split(/\s+/u);
-  const key = word.toLowerCase();
-
-  if (!isDecisionWord(key)) {
-    return undefined;
-  }
-
-  const decision: ApprovalDecision = DECISIONS[key];
-
-  const reason = rest.join(" ");
-
-  return {
-    decision,
-    reason: decision === "deny" && reason !== "" ? reason : undefined,
-  };
-};
-
-/** Sends an answer to an Approval and reports the outcome. */
-export const decideApproval = async (
-  io: CliIo,
-  client: DaemonClient,
-  agent: string,
-  approval: PendingApproval,
-  answer: string
-): Promise<boolean> => {
-  const parsed = parseApprovalAnswer(answer);
-
-  if (parsed === undefined) {
-    io.stdout("Answer o, c, a, or d.\n");
-
-    return false;
-  }
-
-  try {
-    const { accepted } = await client.request("approvals.decide", {
-      agent,
-      approvalId: approval.approvalId,
-      resolution: {
-        decision: parsed.decision,
-        reason: parsed.reason,
-        resolvedBy: "cli",
-      },
-    });
-
-    io.stdout(accepted ? "" : "The Approval already ended.\n");
-  } catch (error) {
-    io.stderr(`Cannot decide the Approval: ${errorMessage(error)}\n`);
-  }
-
-  return true;
 };
 
 /** Options for `connect`. */

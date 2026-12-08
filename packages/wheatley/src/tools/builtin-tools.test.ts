@@ -43,15 +43,15 @@ afterEach(async () => {
 });
 
 describe("built-in Tools", () => {
-  it("offers read_file, write_file, and shell with their default actions", () => {
+  it("offers read_file, write_file, and shell", () => {
     expect(
       createBuiltinToolProvider()
         .tools()
-        .map((tool) => [tool.name, tool.defaultAction, tool.source])
+        .map((tool) => [tool.name, tool.source])
     ).toStrictEqual([
-      ["read_file", "allow", "builtin"],
-      ["write_file", "ask", "builtin"],
-      ["shell", "ask", "builtin"],
+      ["read_file", "builtin"],
+      ["write_file", "builtin"],
+      ["shell", "builtin"],
     ]);
   });
 

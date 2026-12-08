@@ -5,11 +5,7 @@ import {
   decode,
   isJsonValue,
 } from "@wheatley-ai/protocol";
-import type {
-  DeploymentConfig,
-  PermissionRule,
-  ConfigIssue,
-} from "@wheatley-ai/protocol";
+import type { DeploymentConfig, ConfigIssue } from "@wheatley-ai/protocol";
 
 import type {
   ConfigSaveInput,
@@ -114,36 +110,6 @@ export class InMemoryConfigStore implements ConfigStore {
 
     this.#raw = raw;
     this.#config = parsed.config;
-
-    return this.#snapshot();
-  };
-
-  readonly prependPermissionRule = async (
-    agent: string,
-    rule: PermissionRule
-  ): Promise<ConfigSnapshot> => {
-    await simulateIo();
-    const agentConfig = this.#config.agents[agent];
-
-    if (agentConfig === undefined) {
-      throw new SeamError("agent_not_found", `Unknown Agent: ${agent}`);
-    }
-
-    const policy = agentConfig.permissionPolicy ?? [];
-    const [first] = policy;
-
-    if (first?.tool === rule.tool && first.action === rule.action) {
-      return this.#snapshot();
-    }
-
-    this.#config = {
-      ...this.#config,
-      agents: {
-        ...this.#config.agents,
-        [agent]: { ...agentConfig, permissionPolicy: [rule, ...policy] },
-      },
-    };
-    this.#raw = render(this.#config);
 
     return this.#snapshot();
   };

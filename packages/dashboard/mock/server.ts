@@ -331,9 +331,7 @@ export const createMockDaemon = (
 
     return {
       activeRuns: state.runs.filter(
-        (run) =>
-          run.agent === name &&
-          (run.status === "running" || run.status === "waiting_approval")
+        (run) => run.agent === name && run.status === "running"
       ).length,
       frontends: (config.frontends ?? []).map((binding) => ({
         id: binding.id,
@@ -660,9 +658,6 @@ export const createMockDaemon = (
       );
 
       commitStructured({ ...state.config, agents }, "none");
-      state.approvals = state.approvals.filter(
-        (approval) => approval.agent !== agent
-      );
       state.deliveries = state.deliveries.filter(
         (delivery) => delivery.agent !== agent
       );
@@ -715,46 +710,6 @@ export const createMockDaemon = (
 
       return { state: "stopped" };
     },
-    "approvals.decide": ({ agent, approvalId, resolution }) => {
-      const approval = state.approvals.find(
-        (entry) => entry.agent === agent && entry.approvalId === approvalId
-      );
-
-      if (approval === undefined) {
-        return { accepted: false };
-      }
-
-      state.approvals = state.approvals.filter((entry) => entry !== approval);
-
-      const run = state.runs.find((entry) => entry.runId === approval.runId);
-
-      if (run !== undefined && run.status === "waiting_approval") {
-        state.runs[state.runs.indexOf(run)] = { ...run, status: "running" };
-      }
-
-      const resolved: EventPayload<"approval.resolved"> = {
-        agent,
-        approvalId,
-        decision: resolution.decision,
-      };
-
-      if (resolution.reason !== undefined) {
-        resolved.reason = resolution.reason;
-      }
-
-      if (resolution.resolvedBy !== undefined) {
-        resolved.resolvedBy = resolution.resolvedBy;
-      }
-
-      emit("approval.resolved", resolved);
-
-      return { accepted: true };
-    },
-    "approvals.list": ({ agent }) => ({
-      approvals: state.approvals.filter(
-        (approval) => agent === undefined || approval.agent === agent
-      ),
-    }),
     "chat.ask": ({ agent, senderDisplayName, text }) => {
       requireRunning(agent);
 
@@ -1068,9 +1023,7 @@ export const createMockDaemon = (
       const runs = state.runs.filter(
         (run) =>
           (agent === undefined || run.agent === agent) &&
-          (status !== "active" ||
-            run.status === "running" ||
-            run.status === "waiting_approval")
+          (status !== "active" || run.status === "running")
       );
 
       const index =
@@ -1087,9 +1040,7 @@ export const createMockDaemon = (
         (entry) => entry.agent === agent && entry.runId === runId
       );
 
-      const active =
-        run !== undefined &&
-        (run.status === "running" || run.status === "waiting_approval");
+      const active = run !== undefined && run.status === "running";
 
       if (!active) {
         return { stopped: false };
@@ -1098,20 +1049,6 @@ export const createMockDaemon = (
       const stopped: RunSummary = { ...run, endedAt: now(), status: "stopped" };
 
       state.runs[state.runs.indexOf(run)] = stopped;
-
-      for (const approval of state.approvals.filter(
-        (entry) => entry.runId === runId
-      )) {
-        emit("approval.resolved", {
-          agent,
-          approvalId: approval.approvalId,
-          decision: "cancelled",
-        });
-      }
-
-      state.approvals = state.approvals.filter(
-        (entry) => entry.runId !== runId
-      );
       emit("run.finished", { agent, run: stopped });
 
       return { stopped: true };

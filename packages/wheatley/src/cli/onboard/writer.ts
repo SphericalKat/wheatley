@@ -439,9 +439,6 @@ const buildAgentEntry = (
   const agentConfig: AgentConfig = {
     ...existingAgent,
     model: `${draft.provider}/${draft.model}`,
-    permissionPolicy: existingAgent?.permissionPolicy ?? [
-      { action: "allow", tool: "read_file" },
-    ],
   };
 
   if (frontends !== undefined) {

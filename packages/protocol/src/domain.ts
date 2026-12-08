@@ -2,11 +2,9 @@ import { Type } from "typebox";
 import type { Static } from "typebox";
 
 import {
-  APPROVAL_REASON_MAX_LENGTH,
   CRON_EXPRESSION_MIN_LENGTH,
   DELIVERY_PREVIEW_MAX_LENGTH,
   DISPLAY_NAME_MAX_LENGTH,
-  TOOL_INPUT_PREVIEW_MAX_LENGTH,
   TRIGGER_NAME_MAX_LENGTH,
 } from "./limits.js";
 
@@ -148,84 +146,6 @@ export const DaemonStatusSchema = Type.Object({
 
 export type DaemonStatus = Static<typeof DaemonStatusSchema>;
 
-/** A Permission Policy action. */
-export const PermissionActionSchema = Type.Union([
-  Type.Literal("allow"),
-  Type.Literal("ask"),
-  Type.Literal("deny"),
-]);
-
-export type PermissionAction = Static<typeof PermissionActionSchema>;
-
-/**
- * One Permission Policy rule. `tool` is a canonical Tool name with optional `*` wildcards, for example `shell`,
- * `notes:*`, `mcp:github:*`, or `mcp:context7:resolve-library-id`. Matching is case-sensitive, because MCP Tool names
- * can contain uppercase letters.
- */
-export const PermissionRuleSchema = Type.Object(
-  {
-    action: PermissionActionSchema,
-    tool: Type.String({
-      pattern: String.raw`^[A-Za-z0-9_*.][A-Za-z0-9_*.:\-]*$`,
-    }),
-  },
-  { additionalProperties: false }
-);
-
-export type PermissionRule = Static<typeof PermissionRuleSchema>;
-
-/** A Sender or Operator decision on an Approval. */
-export const ApprovalDecisionSchema = Type.Union([
-  Type.Literal("allow_once"),
-  Type.Literal("allow_conversation"),
-  Type.Literal("allow_always"),
-  Type.Literal("deny"),
-]);
-
-export type ApprovalDecision = Static<typeof ApprovalDecisionSchema>;
-
-/** How an Approval ended. */
-export const ApprovalOutcomeSchema = Type.Union([
-  ApprovalDecisionSchema,
-  Type.Literal("timeout"),
-  Type.Literal("cancelled"),
-]);
-
-export type ApprovalOutcome = Static<typeof ApprovalOutcomeSchema>;
-
-/** A decision with optional attribution and reason. */
-export const ApprovalResolutionSchema = Type.Object(
-  {
-    decision: ApprovalDecisionSchema,
-    reason: Type.Optional(
-      Type.String({ maxLength: APPROVAL_REASON_MAX_LENGTH })
-    ),
-    resolvedBy: Type.Optional(
-      Type.String({ maxLength: DISPLAY_NAME_MAX_LENGTH })
-    ),
-  },
-  { additionalProperties: false }
-);
-
-export type ApprovalResolution = Static<typeof ApprovalResolutionSchema>;
-
-/** An Approval that waits for a decision. */
-export const PendingApprovalSchema = Type.Object({
-  agent: AgentNameSchema,
-  approvalId: IdSchema,
-  /** The originating Chat, or `null` for a Run without a Chat. */
-  chat: Type.Union([ChatKeySchema, Type.Null()]),
-  conversationId: IdSchema,
-  createdAt: TimestampSchema,
-  expiresAt: Type.Union([TimestampSchema, Type.Null()]),
-  /** Formatted Tool input, at most 500 characters, with secret values redacted. */
-  inputPreview: Type.String({ maxLength: TOOL_INPUT_PREVIEW_MAX_LENGTH }),
-  runId: IdSchema,
-  toolName: Type.String(),
-});
-
-export type PendingApproval = Static<typeof PendingApprovalSchema>;
-
 /** What started a Run. */
 export const RunOriginSchema = Type.Union([
   Type.Object({
@@ -242,7 +162,6 @@ export type RunOrigin = Static<typeof RunOriginSchema>;
 /** The state of a Run. */
 export const RunStatusSchema = Type.Union([
   Type.Literal("running"),
-  Type.Literal("waiting_approval"),
   Type.Literal("completed"),
   Type.Literal("failed"),
   Type.Literal("stopped"),
@@ -296,13 +215,6 @@ export const RunTimelineItemSchema = Type.Union([
     outputPreview: Type.Optional(Type.String()),
     startedAt: TimestampSchema,
     toolCallId: IdSchema,
-    toolName: Type.String(),
-  }),
-  Type.Object({
-    approvalId: IdSchema,
-    at: TimestampSchema,
-    decision: Type.Optional(ApprovalOutcomeSchema),
-    kind: Type.Literal("approval"),
     toolName: Type.String(),
   }),
 ]);
@@ -451,11 +363,7 @@ export const TriggerSchema = Type.Object({
 export type Trigger = Static<typeof TriggerSchema>;
 
 /** The kinds of Frontend delivery. */
-export const DeliveryKindSchema = Type.Union([
-  Type.Literal("message"),
-  Type.Literal("approval_requested"),
-  Type.Literal("approval_resolved"),
-]);
+export const DeliveryKindSchema = Type.Literal("message");
 
 export type DeliveryKind = Static<typeof DeliveryKindSchema>;
 
@@ -630,9 +538,8 @@ export const ToolSourceSchema = Type.Union([
 
 export type ToolSource = Static<typeof ToolSourceSchema>;
 
-/** A Tool that an Agent offers, with its effective Permission Policy action. */
+/** A Tool that an Agent offers. */
 export const ToolInfoSchema = Type.Object({
-  action: PermissionActionSchema,
   description: Type.String(),
   name: Type.String(),
   source: ToolSourceSchema,

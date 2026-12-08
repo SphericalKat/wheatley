@@ -18,8 +18,13 @@ import type {
 } from "@slack/web-api";
 import type { Logger } from "@wheatley-ai/sdk";
 
-import type { SlackBlocks } from "./approval-blocks.js";
 import type { SlackChatTarget } from "./chat-id.js";
+
+/** Block Kit blocks, as `chat.postMessage` and `chat.update` accept them. */
+export type SlackBlocks = Extract<
+  ChatUpdateArguments,
+  { blocks: unknown }
+>["blocks"];
 
 /**
  * The part of the `@slack/web-api` `WebClient` that the binding uses.

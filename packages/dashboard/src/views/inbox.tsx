@@ -1,8 +1,7 @@
 import type { FailedDelivery } from "@wheatley-ai/protocol";
 
 import { useServices, useStore } from "../hooks.js";
-import { approvalKey, deliveryKey } from "../models/inbox.js";
-import { ApprovalCard } from "./approval-card.js";
+import { deliveryKey } from "../models/inbox.js";
 import {
   ActionButton,
   Badge,
@@ -61,13 +60,11 @@ const DeliveryCard = ({ delivery }: { readonly delivery: FailedDelivery }) => {
   );
 };
 
-/** The Inbox: pending Approvals with Approve and Deny, and failed deliveries with Retry and Dismiss. */
+/** The Inbox: failed deliveries with Retry and Dismiss. */
 export const InboxView = () => {
   const { inbox } = useServices();
 
-  const { approvals, deliveries, error, loading, notice } = useStore(
-    inbox.state
-  );
+  const { deliveries, error, loading, notice } = useStore(inbox.state);
 
   return (
     <div className="space-y-4">
@@ -81,24 +78,10 @@ export const InboxView = () => {
             Refresh
           </ActionButton>
         }
-        subtitle="The first decision from any client wins."
         title="Inbox"
       />
       <ErrorText error={error} />
       {notice === null ? null : <Notice>{notice}</Notice>}
-      <Panel title={`Pending Approvals (${approvals.length})`}>
-        {approvals.length === 0 ? (
-          <Empty>
-            {loading ? "Loading…" : "No Approval waits for a decision."}
-          </Empty>
-        ) : (
-          <ul className="space-y-3">
-            {approvals.map((approval) => (
-              <ApprovalCard approval={approval} key={approvalKey(approval)} />
-            ))}
-          </ul>
-        )}
-      </Panel>
       <Panel title={`Failed Deliveries (${deliveries.length})`}>
         {deliveries.length === 0 ? (
           <Empty>{loading ? "Loading…" : "No delivery failed."}</Empty>

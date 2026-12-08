@@ -378,16 +378,14 @@ describe("Conversation archive purge", () => {
 });
 
 describe("memory Tools", () => {
-  it("offers four built-in Tools with the default action allow", () => {
+  it("offers four built-in Tools", () => {
     expect(
-      memory.api.tools
-        .tools()
-        .map((tool) => [tool.name, tool.source, tool.defaultAction])
+      memory.api.tools.tools().map((tool) => [tool.name, tool.source])
     ).toStrictEqual([
-      ["memory_search", "builtin", "allow"],
-      ["memory_read", "builtin", "allow"],
-      ["memory_write", "builtin", "allow"],
-      ["memory_delete", "builtin", "allow"],
+      ["memory_search", "builtin"],
+      ["memory_read", "builtin"],
+      ["memory_write", "builtin"],
+      ["memory_delete", "builtin"],
     ]);
   });
 

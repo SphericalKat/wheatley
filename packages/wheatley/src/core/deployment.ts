@@ -48,16 +48,11 @@ export const AGENTS_DIR = "agents";
 /** The folder that `agents.delete` with `data: "archive"` moves Agent folders into. */
 export const ARCHIVE_DIR = "archive";
 
-/** Module services that one Agent gets from the Wave 2 wiring, such as the Approval gate and the outbox. */
+/** Module services that one Agent gets from the Wave 2 wiring, such as the outbox and Memory. */
 export type AgentServices = Partial<
   Pick<
     AgentOptions,
-    | "approvals"
-    | "outbox"
-    | "memory"
-    | "isDeliverySuppressed"
-    | "modules"
-    | "migrate"
+    "outbox" | "memory" | "isDeliverySuppressed" | "modules" | "migrate"
   >
 >;
 

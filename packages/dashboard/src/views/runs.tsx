@@ -29,8 +29,7 @@ interface LiveRun {
 
 const EMPTY_LIVE: LiveRun = { text: "", tools: [] };
 
-const isActive = (run: RunSummary): boolean =>
-  run.status === "running" || run.status === "waiting_approval";
+const isActive = (run: RunSummary): boolean => run.status === "running";
 
 const describeOrigin = (run: RunSummary): string => {
   if (run.origin.kind === "chat") {
@@ -124,26 +123,17 @@ const TimelineItem = ({ item }: { readonly item: RunTimelineItem }) => {
     );
   }
 
-  if (item.kind === "tool_call") {
-    return (
-      <li className="rounded border border-zinc-200 p-2 dark:border-zinc-800">
-        <span className="font-mono text-xs">
-          {item.toolName} {item.isError === true ? "(error)" : ""}
-        </span>
-        <pre className="overflow-x-auto text-xs">{item.inputPreview}</pre>
-        {item.outputPreview === undefined ? null : (
-          <pre className="overflow-x-auto text-xs text-zinc-500">
-            {item.outputPreview}
-          </pre>
-        )}
-      </li>
-    );
-  }
-
   return (
-    <li className="text-sm">
-      Approval for <span className="font-mono">{item.toolName}</span>:{" "}
-      {item.decision ?? "waiting"}
+    <li className="rounded border border-zinc-200 p-2 dark:border-zinc-800">
+      <span className="font-mono text-xs">
+        {item.toolName} {item.isError === true ? "(error)" : ""}
+      </span>
+      <pre className="overflow-x-auto text-xs">{item.inputPreview}</pre>
+      {item.outputPreview === undefined ? null : (
+        <pre className="overflow-x-auto text-xs text-zinc-500">
+          {item.outputPreview}
+        </pre>
+      )}
     </li>
   );
 };
@@ -162,7 +152,7 @@ const RunDetail = ({
     { agent, runId },
     {
       agent,
-      refreshOn: ["run.finished", "run.toolFinished", "approval.resolved"],
+      refreshOn: ["run.finished", "run.toolFinished"],
     }
   );
 

@@ -2,7 +2,6 @@ import { parseDuration, TRIGGER_NAME_MAX_LENGTH } from "@wheatley-ai/protocol";
 import type {
   ExtensionStatus,
   JsonValue,
-  PermissionAction,
   Trigger,
   TriggerSchedule,
 } from "@wheatley-ai/protocol";
@@ -114,7 +113,6 @@ interface TriggerTool<Schema extends TSchema> {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: Schema;
-  readonly defaultAction: PermissionAction;
   readonly execute: (
     input: Static<Schema>,
     ctx: ToolContext,
@@ -175,7 +173,6 @@ const defineTriggerTool = <Schema extends TSchema>(
 ): TriggerTool<Schema> => tool;
 
 const scheduleTrigger = defineTriggerTool({
-  defaultAction: "allow",
   description:
     "Schedule a reminder or recurring task. A `cron` schedule repeats in a time zone. A `once` schedule fires one " +
     "time at `at` or after `delay`. The result goes to the current Chat unless you set `target`.",
@@ -212,7 +209,6 @@ const scheduleTrigger = defineTriggerTool({
 });
 
 const listTriggers = defineTriggerTool({
-  defaultAction: "allow",
   description:
     "List every Trigger of this Agent with its schedule, next fire time, and target Chat.",
   execute: async (_input, _ctx, { runtime }) => {
@@ -225,7 +221,6 @@ const listTriggers = defineTriggerTool({
 });
 
 const cancelTrigger = defineTriggerTool({
-  defaultAction: "allow",
   description:
     "Delete a `cron` or `once` Trigger by ID. Only the Operator can delete `webhook` Triggers.",
   execute: async (input, _ctx, { runtime }) => {
@@ -240,7 +235,6 @@ const cancelTrigger = defineTriggerTool({
 });
 
 const suppressDelivery = defineTriggerTool({
-  defaultAction: "allow",
   description:
     "In a Run that a Trigger started, do not send the final reply to the target Chat, for example when a check " +
     "found nothing to report.",
@@ -283,7 +277,6 @@ const bind = <Schema extends TSchema>(
   deps: TriggerToolDeps
 ): BoundTool => ({
   descriptor: {
-    defaultAction: tool.defaultAction,
     description: tool.description,
     inputSchema: plainSchema(tool.inputSchema),
     name: canonicalToolName({ kind: "builtin" }, tool.name),
