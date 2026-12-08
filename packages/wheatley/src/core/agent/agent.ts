@@ -31,6 +31,11 @@ import type {
   ToolResult,
 } from "@wheatley-ai/sdk";
 
+import {
+  CODEMODE_TOOL_NAME,
+  createCodemodeSurface,
+} from "../../codemode/codemode.js";
+import type { CodemodeSurface } from "../../codemode/codemode.js";
 import type {
   DeliveryOutbox,
   OutboxEntry,
@@ -345,6 +350,7 @@ export class Agent {
   readonly #store: AgentStore;
   /** The catalog extensions, merged with module Tools once the modules mount. */
   #extensions: AgentExtensions;
+  #codemode: CodemodeSurface | undefined;
   readonly #moduleFrontends: (() => readonly BindingStatus[])[] = [];
   readonly #runSlots: ConcurrencyGate;
   readonly #toolSlots = new ConcurrencyGate(() => MAX_CONCURRENT_TOOL_CALLS);
@@ -745,6 +751,17 @@ export class Agent {
   };
 
   readonly #openPi = async (): Promise<PiAdapter> => {
+    const codemodeEnabled = this.#options.config.codemode !== false;
+
+    this.#codemode = codemodeEnabled
+      ? createCodemodeSurface(this.#extensions, { timeoutMs: TOOL_TIMEOUT_MS })
+      : undefined;
+
+    const modelTools =
+      this.#codemode === undefined
+        ? this.#extensions.tools()
+        : [this.#codemode.tool];
+
     const pi = await openPiAdapter({
       harnessPath: path.join(this.#options.agentDir, HARNESS_FILE),
       hooks: {
@@ -760,7 +777,7 @@ export class Agent {
       log: this.#options.log,
       models: this.#options.models,
       now: this.#options.clock.now,
-      tools: this.#extensions.tools().map((tool) => ({
+      tools: modelTools.map((tool) => ({
         description: tool.description,
         inputSchema: tool.inputSchema,
         name: tool.name,
@@ -1362,7 +1379,7 @@ export class Agent {
       ]);
 
       try {
-        result = await this.#extensions.executeTool(call.toolName, call.input, {
+        const toolCtx = {
           agentName: this.name,
           chat: run?.chat ?? null,
           conversationId: call.conversationId,
@@ -1371,7 +1388,16 @@ export class Agent {
           signal: toolSignal,
           toolCallId: call.toolCallId,
           workspaceDir: this.#workspaceDir,
-        });
+        };
+
+        result =
+          this.#codemode !== undefined && call.toolName === CODEMODE_TOOL_NAME
+            ? await this.#codemode.execute(call.input, toolCtx)
+            : await this.#extensions.executeTool(
+                call.toolName,
+                call.input,
+                toolCtx
+              );
       } finally {
         lease.release();
       }

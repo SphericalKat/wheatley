@@ -21,9 +21,6 @@ agents:
   # The household assistant
   home:
     model: anthropic/claude-sonnet-5-5
-    permissionPolicy:
-      - tool: read_file
-        action: allow
 `;
 
 let home: Awaited<ReturnType<typeof temporaryDir>>;
@@ -122,35 +119,6 @@ describe("FileConfigStore", () => {
     await expect(
       readFile(path.join(home.dir, "config.yaml"), "utf-8")
     ).resolves.toBe(CONFIG);
-  });
-
-  it("prepends a Permission Policy rule once and keeps comments", async () => {
-    const store = await openStore();
-
-    const first = await store.prependPermissionRule("home", {
-      action: "allow",
-      tool: "shell",
-    });
-
-    const second = await store.prependPermissionRule("home", {
-      action: "allow",
-      tool: "shell",
-    });
-
-    expect(first.config.agents.home?.permissionPolicy).toStrictEqual([
-      { action: "allow", tool: "shell" },
-      { action: "allow", tool: "read_file" },
-    ]);
-    expect(second.revision).toBe(first.revision);
-    expect(first.raw).toContain("# The household assistant");
-    await expect(
-      seamCode(
-        store.prependPermissionRule("nobody", {
-          action: "allow",
-          tool: "shell",
-        })
-      )
-    ).resolves.toBe("agent_not_found");
   });
 });
 

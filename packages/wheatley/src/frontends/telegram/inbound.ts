@@ -2,8 +2,6 @@ import { DISPLAY_NAME_MAX_LENGTH } from "@wheatley-ai/protocol";
 import { parseCommandText } from "@wheatley-ai/sdk";
 import type { FrontendContext, FrontendSink } from "@wheatley-ai/sdk";
 
-import type { ApprovalPromptStore } from "./approvals.js";
-import { parseApprovalCallback } from "./approvals.js";
 import type { StagedFiles } from "./attachments.js";
 import {
   incomingFiles,
@@ -111,7 +109,6 @@ export interface UpdateHandlerDeps {
     "log" | "stagingDir" | "maxAttachmentBytes"
   >;
   readonly isAllowed: (chatKey: string) => boolean;
-  readonly approvals: ApprovalPromptStore;
   readonly pickers: PickerStore;
 }
 
@@ -123,13 +120,13 @@ export type UpdateHandler = (
 ) => Promise<void>;
 
 /**
- * Creates the inbound side of a Telegram binding: messages, commands, and Approval and model picker button presses.
+ * Creates the inbound side of a Telegram binding: messages, commands, and model picker button presses.
  *
  * It drops updates from Chats outside `allowedChatIds` with an `info` log, and it logs any other failure at `error`
  * instead of rejecting, so one bad update does not stop the updates after it.
  */
 export const createUpdateHandler = (deps: UpdateHandlerDeps): UpdateHandler => {
-  const { approvals, client, config, ctx, isAllowed, pickers } = deps;
+  const { client, config, ctx, isAllowed, pickers } = deps;
   const { log } = ctx;
 
   /** Stages the files of a message and tells the Chat about files over the limit. */
@@ -291,44 +288,6 @@ export const createUpdateHandler = (deps: UpdateHandlerDeps): UpdateHandler => {
     await editPicker(query, pickerSelectedText(model), []);
   };
 
-  const handleApprovalPress = async (
-    query: TelegramCallbackQuery,
-    chatId: string | undefined,
-    sink: FrontendSink
-  ): Promise<void> => {
-    const parsed = parseApprovalCallback(query.data ?? "");
-
-    const prompt =
-      parsed === undefined ? undefined : approvals.byToken(parsed.token);
-
-    if (
-      parsed === undefined ||
-      prompt === undefined ||
-      prompt.chatId !== chatId
-    ) {
-      await client.answerCallbackQuery(
-        query.id,
-        "This approval has already ended."
-      );
-
-      return;
-    }
-
-    const won = await sink.decide({
-      approvalId: prompt.approvalId,
-      chatId: prompt.chatId,
-      resolution: {
-        decision: parsed.decision,
-        resolvedBy: displayName(query.from),
-      },
-    });
-
-    await client.answerCallbackQuery(
-      query.id,
-      won ? "Decision recorded." : "This approval has already ended."
-    );
-  };
-
   const handleCallback = async (
     query: TelegramCallbackQuery,
     sink: FrontendSink
@@ -348,9 +307,13 @@ export const createUpdateHandler = (deps: UpdateHandlerDeps): UpdateHandler => {
 
     const press = parsePickerCallback(query.data ?? "");
 
-    await (press === undefined
-      ? handleApprovalPress(query, chatId, sink)
-      : handlePickerPress(query, press, chatId, sink));
+    if (press === undefined) {
+      await client.answerCallbackQuery(query.id);
+
+      return;
+    }
+
+    await handlePickerPress(query, press, chatId, sink);
   };
 
   return async (update, sink, me) => {

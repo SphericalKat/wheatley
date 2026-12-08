@@ -2,18 +2,11 @@
 // and bundles it as `npm pack` does. The daemon serves that bundle. The dashboard's own JSON-RPC client and view models
 // drive the Approvals Inbox, the Config editor with Save & Restart, and Agent create, rename, and delete.
 import { execFileSync } from "node:child_process";
-import {
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai";
 import { RpcErrorCode } from "@wheatley-ai/protocol";
 import type {
@@ -29,10 +22,6 @@ import type {
   ConfigChange,
   ConfigEditor,
 } from "../../../dashboard/src/models/config-editor.js";
-import {
-  createInbox,
-  OPERATOR_DISPLAY_NAME,
-} from "../../../dashboard/src/models/inbox.js";
 import {
   createRpcClient,
   dashboardSocketUrl,
@@ -74,8 +63,6 @@ const FOREIGN_ORIGIN = "http://evil.example";
 
 const UPGRADE_OK = 101;
 const UPGRADE_FORBIDDEN = 403;
-
-const ALLOW_ALL = [{ action: "allow", tool: "*" }] as const;
 
 let workDir: string;
 let dashboardDir: string;
@@ -181,16 +168,6 @@ const upgradeStatus = async (url: string, origin?: string): Promise<number> => {
   return await promise;
 };
 
-const exists = async (target: string): Promise<boolean> => {
-  try {
-    await stat(target);
-
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 const waitForRunning = async (
   client: RpcClient,
   agent: string
@@ -279,119 +256,6 @@ it("serves the built dashboard SPA on / and accepts /ws only from its own or all
   expect(status.agents.map((agent) => [agent.name, agent.state])).toEqual([
     ["home", "running"],
   ]);
-});
-
-it("decides a Frontend Chat's Approval from the dashboard Approvals Inbox", async () => {
-  harness = await startHarness({
-    agents: {
-      home: {
-        frontends: [{ config: {}, id: "fake-main", type: "fake" }],
-        permissionPolicy: [
-          { action: "ask", tool: "write_file" },
-          { action: "allow", tool: "*" },
-        ],
-      },
-    },
-    dashboardDir,
-  });
-
-  const client = await connectDashboard(harness);
-  const inbox = createInbox(client);
-
-  disposers.push(inbox.dispose);
-
-  const binding = harness.frontend.binding("home", "fake-main");
-  const target = path.join(harness.workspaceDir(), "inbox.txt");
-
-  harness.llm.faux.setResponses([
-    fauxAssistantMessage(
-      [
-        fauxToolCall("write_file", {
-          content: "approved from the dashboard",
-          path: "inbox.txt",
-        }),
-      ],
-      { stopReason: "toolUse" }
-    ),
-    fauxAssistantMessage("I wrote inbox.txt"),
-  ]);
-  await harness.frontend.send("home", "fake-main", "chat-1", "Write inbox.txt");
-
-  const approval = await waitFor(
-    () => inbox.state.get().approvals[0],
-    "the Approval in the dashboard Inbox"
-  );
-
-  expect(inbox.state.get().approvals).toHaveLength(1);
-  expect(approval).toMatchObject({
-    agent: "home",
-    chat: { bindingId: "fake-main", chatId: "chat-1" },
-    toolName: "write_file",
-  });
-  expect(approval.inputPreview).toContain("inbox.txt");
-  await waitFor(
-    () =>
-      binding.deliveries.find(
-        (delivery) =>
-          delivery.kind === "approval_requested" &&
-          delivery.approvalId === approval.approvalId
-      ),
-    "the approval prompt in the Frontend Chat"
-  );
-  expect(await exists(target)).toBe(false);
-
-  const resolved = nextEvent(
-    client,
-    "approval.resolved",
-    (payload) => payload.approvalId === approval.approvalId
-  );
-
-  await inbox.decide(approval, "allow_always");
-
-  expect(inbox.state.get()).toMatchObject({
-    approvals: [],
-    itemErrors: new Map(),
-    notice: null,
-  });
-  await expect(resolved).resolves.toMatchObject({
-    agent: "home",
-    decision: "allow_always",
-    resolvedBy: OPERATOR_DISPLAY_NAME,
-  });
-  await expect(
-    harness.frontend.decide(
-      "home",
-      "fake-main",
-      "chat-1",
-      approval.approvalId,
-      { decision: "deny" }
-    )
-  ).resolves.toBe(false);
-
-  const reply = await waitFor(
-    () => binding.deliveries.find((delivery) => delivery.kind === "message"),
-    "the reply after the Approval"
-  );
-
-  expect(reply).toMatchObject({ chatId: "chat-1", text: "I wrote inbox.txt" });
-  expect(await readFile(target, "utf-8")).toBe("approved from the dashboard");
-  expect(binding.deliveries).toContainEqual(
-    expect.objectContaining({
-      approvalId: approval.approvalId,
-      decision: "allow_always",
-      kind: "approval_resolved",
-    })
-  );
-
-  await inbox.refresh();
-  expect(inbox.state.get().approvals).toEqual([]);
-
-  const { config } = await client.call("config.get", {});
-
-  expect(config.agents.home?.permissionPolicy?.[0]).toEqual({
-    action: "allow",
-    tool: "write_file",
-  });
 });
 
 it("reports a revision conflict in the Config editor, overwrites it, and applies Save & Restart", async () => {
@@ -502,7 +366,6 @@ it("creates, renames, and deletes an Agent from the Config editor", async () => 
 
   const workConfig: AgentConfig = {
     model: `${FAKE_PROVIDER}/${h.llm.modelId}`,
-    permissionPolicy: [...ALLOW_ALL],
   };
 
   await expect(

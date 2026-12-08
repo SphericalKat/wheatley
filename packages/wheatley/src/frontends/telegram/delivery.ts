@@ -4,20 +4,12 @@ import {
   isDeliveryError,
 } from "@wheatley-ai/sdk";
 import type {
-  ApprovalRequestedDelivery,
-  ApprovalResolvedDelivery,
   Delivery,
   Logger,
   MessageDelivery,
   ModelPicker,
 } from "@wheatley-ai/sdk";
 
-import type { ApprovalPromptStore } from "./approvals.js";
-import {
-  approvalKeyboard,
-  approvalRequestText,
-  approvalResolvedText,
-} from "./approvals.js";
 import { attachmentSize, skippedFilesText, toUpload } from "./attachments.js";
 import { parseChatKey } from "./chat-key.js";
 import type { TelegramTarget } from "./chat-key.js";
@@ -91,7 +83,6 @@ export interface DelivererDeps {
   readonly client: TelegramClient;
   readonly log: Logger;
   readonly isAllowed: (chatKey: string) => boolean;
-  readonly approvals: ApprovalPromptStore;
   readonly pickers: PickerStore;
   readonly live: LiveRuns;
   readonly maxAttachmentBytes: number;
@@ -109,15 +100,7 @@ export interface DelivererDeps {
 export const createDeliverer = (
   deps: DelivererDeps
 ): ((delivery: Delivery) => Promise<void>) => {
-  const {
-    approvals,
-    client,
-    isAllowed,
-    live,
-    log,
-    maxAttachmentBytes,
-    pickers,
-  } = deps;
+  const { client, isAllowed, live, log, maxAttachmentBytes, pickers } = deps;
 
   const progress = new Map<string, MessageProgress>();
   const delivered = new RecentSet<string>(DEDUP_CAPACITY);
@@ -298,57 +281,6 @@ export const createDeliverer = (
     delivered.add(delivery.messageId);
   };
 
-  const deliverApprovalRequest = async (
-    delivery: ApprovalRequestedDelivery,
-    target: TelegramTarget
-  ): Promise<void> => {
-    if (approvals.get(delivery.approvalId) !== undefined) {
-      return;
-    }
-
-    const messageId = await client.sendMessage(
-      target,
-      approvalRequestText(delivery),
-      { keyboard: approvalKeyboard(delivery.approvalId), parseMode: "HTML" }
-    );
-
-    await approvals.put({
-      approvalId: delivery.approvalId,
-      chatId: delivery.chatId,
-      inputPreview: delivery.inputPreview,
-      messageId,
-      telegramChatId: target.chatId,
-      toolName: delivery.toolName,
-    });
-  };
-
-  const deliverApprovalResolved = async (
-    delivery: ApprovalResolvedDelivery,
-    target: TelegramTarget
-  ): Promise<void> => {
-    const prompt = approvals.get(delivery.approvalId);
-    const html = approvalResolvedText(delivery, prompt);
-
-    const edited =
-      prompt !== undefined &&
-      (await editFormatted(
-        prompt.telegramChatId,
-        prompt.messageId,
-        html,
-        html,
-        {
-          keyboard: [],
-        }
-      ));
-
-    if (!edited) {
-      await client.sendMessage(target, html, { parseMode: "HTML" });
-    }
-
-    await approvals.delete(delivery.approvalId);
-    delivered.add(delivery.messageId);
-  };
-
   return async (delivery) => {
     const target = parseChatKey(delivery.chatId);
 
@@ -377,16 +309,6 @@ export const createDeliverer = (
           await (picker === undefined || picker.models.length === 0
             ? deliverMessage(delivery, target)
             : deliverModelPicker(delivery, picker, target));
-          break;
-        }
-
-        case "approval_requested": {
-          await deliverApprovalRequest(delivery, target);
-          break;
-        }
-
-        case "approval_resolved": {
-          await deliverApprovalResolved(delivery, target);
           break;
         }
 

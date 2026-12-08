@@ -9,7 +9,6 @@ import type {
   FrontendContext,
   FrontendSink,
   InboundCommand,
-  InboundDecision,
   InboundMessage,
   JsonObject,
   JsonValue,
@@ -45,14 +44,12 @@ interface Harness {
   readonly binding: FrontendBinding;
   readonly sends: InboundMessage[];
   readonly commands: InboundCommand[];
-  readonly decisions: InboundDecision[];
   readonly logs: LogEntry[];
 }
 
 interface HarnessOptions {
   readonly config?: JsonObject;
   readonly ctx?: Partial<FrontendContext>;
-  readonly decide?: (decision: InboundDecision) => boolean;
   readonly client?: FakeTelegramClient;
 }
 
@@ -97,7 +94,6 @@ const startBinding = async (options: HarnessOptions = {}): Promise<Harness> => {
   const logs: LogEntry[] = [];
   const sends: InboundMessage[] = [];
   const commands: InboundCommand[] = [];
-  const decisions: InboundDecision[] = [];
 
   const frontend = createTelegramFrontend({
     createClient: async (token) => {
@@ -119,12 +115,6 @@ const startBinding = async (options: HarnessOptions = {}): Promise<Harness> => {
       commands.push(command);
     },
     commands: BUILTIN_COMMANDS,
-    decide: async (decision) => {
-      await Promise.resolve();
-      decisions.push(decision);
-
-      return options.decide?.(decision) ?? true;
-    },
     send: async (message) => {
       await Promise.resolve();
       sends.push(message);
@@ -133,7 +123,7 @@ const startBinding = async (options: HarnessOptions = {}): Promise<Harness> => {
 
   await binding.start(sink);
 
-  return { binding, client, commands, decisions, logs, sends };
+  return { binding, client, commands, logs, sends };
 };
 
 const messageUpdate = (
@@ -710,128 +700,6 @@ it("sends outbound attachments after the text and reports attachments over the l
       level: "warn",
     })
   );
-});
-
-it("shows Approvals with four buttons and passes button presses to the sink", async () => {
-  const { binding, client, decisions } = await harness();
-  const chatId = String(DM_CHAT);
-
-  await binding.deliver({
-    approvalId: "approval-1",
-    chatId,
-    expiresAt: null,
-    inputPreview: "rm -rf build",
-    kind: "approval_requested",
-    messageId: "out-approval",
-    runId: "run-9",
-    toolName: "shell",
-  });
-
-  const [prompt] = client.sent;
-  const buttons = prompt?.options?.keyboard?.flat() ?? [];
-
-  expect(buttons.map((button) => button.text)).toStrictEqual([
-    "Allow once",
-    "Allow for chat",
-    "Always allow",
-    "Deny",
-  ]);
-
-  const deny = buttons[3]?.callbackData ?? "";
-  updateId += 1;
-  await client.push({
-    callback_query: {
-      data: deny,
-      from: sender,
-      id: "cb-1",
-      message: {
-        chat: { id: DM_CHAT, type: "private" },
-        message_id: prompt?.messageId ?? 0,
-      },
-    },
-    update_id: updateId,
-  });
-
-  expect(decisions).toStrictEqual([
-    {
-      approvalId: "approval-1",
-      chatId,
-      resolution: { decision: "deny", resolvedBy: "Ada L" },
-    },
-  ]);
-  expect(client.answers).toStrictEqual([
-    { id: "cb-1", text: "Decision recorded." },
-  ]);
-});
-
-it("ignores Approval buttons pressed in another Chat", async () => {
-  const { binding, client, decisions } = await harness();
-
-  await binding.deliver({
-    approvalId: "approval-2",
-    chatId: String(DM_CHAT),
-    expiresAt: null,
-    inputPreview: "{}",
-    kind: "approval_requested",
-    messageId: "out-approval-2",
-    runId: "run-9",
-    toolName: "shell",
-  });
-  const allow = client.sent[0]?.options?.keyboard?.[0]?.[0]?.callbackData ?? "";
-  updateId += 1;
-  await client.push({
-    callback_query: {
-      data: allow,
-      from: sender,
-      id: "cb-2",
-      message: { chat: { id: GROUP_CHAT, type: "supergroup" }, message_id: 1 },
-    },
-    update_id: updateId,
-  });
-
-  expect(decisions).toHaveLength(0);
-  expect(client.answers).toStrictEqual([
-    { id: "cb-2", text: "This approval has already ended." },
-  ]);
-});
-
-it("edits the Approval prompt on resolve, also after a restart", async () => {
-  const first = await harness();
-  const chatId = String(DM_CHAT);
-
-  await first.binding.deliver({
-    approvalId: "approval-3",
-    chatId,
-    expiresAt: "2026-11-26T12:00:00Z",
-    inputPreview: "ls",
-    kind: "approval_requested",
-    messageId: "out-approval-3",
-    runId: "run-9",
-    toolName: "shell",
-  });
-  const promptId = first.client.sent[0]?.messageId;
-  await first.binding.stop();
-  harnesses = [];
-
-  const second = await harness();
-  await second.binding.deliver({
-    approvalId: "approval-3",
-    chatId,
-    decision: "allow_once",
-    kind: "approval_resolved",
-    messageId: "out-resolved-3",
-    resolvedBy: "Ada L",
-  });
-
-  expect(second.client.sent).toHaveLength(0);
-  expect(second.client.edits).toStrictEqual([
-    {
-      chatId: DM_CHAT,
-      messageId: promptId,
-      options: { keyboard: [], parseMode: "HTML" },
-      text: "<b>Allowed once</b> by Ada L\nTool: <code>shell</code>\n<pre>ls</pre>",
-    },
-  ]);
 });
 
 const LONG_MODEL_ID = `anthropic/${"claude-preview-".repeat(6)}2026`;

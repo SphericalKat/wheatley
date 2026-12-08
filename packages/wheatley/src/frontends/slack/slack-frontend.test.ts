@@ -9,7 +9,6 @@ import type {
   ChatUpdateArguments,
 } from "@slack/web-api";
 import type {
-  Delivery,
   FrontendBinding,
   FrontendContext,
   JsonObject,
@@ -184,37 +183,6 @@ const markdownOf = (
   args: ChatPostMessageArguments | ChatUpdateArguments
 ): string => ("markdown_text" in args ? args.markdown_text : "");
 
-/** The `action_id` and `value` of each button in the actions block of a posted message. */
-const buttonsOf = (
-  args: ChatPostMessageArguments | undefined
-): {
-  readonly actionId: string | undefined;
-  readonly value: string | undefined;
-}[] => {
-  const blocks = args !== undefined && "blocks" in args ? args.blocks : [];
-  const actions = blocks.find((block) => block.type === "actions");
-
-  if (actions === undefined || !("elements" in actions)) {
-    return [];
-  }
-
-  return actions.elements.map((element) => ({
-    actionId: "action_id" in element ? element.action_id : undefined,
-    value: "value" in element ? element.value : undefined,
-  }));
-};
-
-const otherPrompt: Delivery = {
-  approvalId: "ap-0",
-  chatId: "C1",
-  expiresAt: "2026-11-26T10:00:00Z",
-  inputPreview: "{}",
-  kind: "approval_requested",
-  messageId: "m-ap-0",
-  runId: "r0",
-  toolName: "shell",
-};
-
 const startRun = async (config: JsonObject = {}): Promise<Harness> => {
   const harness = await setup({ config });
 
@@ -255,34 +223,6 @@ const fileEvent = (file: JsonObject): JsonObject =>
     ],
     subtype: "file_share",
   });
-
-const requested: Delivery = {
-  approvalId: "ap-1",
-  chatId: "C1:1699.000006",
-  expiresAt: null,
-  inputPreview: '{"command":"rm -rf <tmp>"}',
-  kind: "approval_requested",
-  messageId: "m-ap-1",
-  runId: "r1",
-  toolName: "shell",
-};
-
-const resolved: Delivery = {
-  approvalId: "ap-1",
-  chatId: "C1:1699.000006",
-  decision: "allow_conversation",
-  kind: "approval_resolved",
-  messageId: "m-ap-2",
-  resolvedBy: "Alice",
-};
-
-const click = (decision: string, channel = "C1"): JsonObject => ({
-  actions: [{ action_id: `wheatley_approval:${decision}`, value: "ap-1" }],
-  channel: { id: channel },
-  message: { thread_ts: "1699.000006", ts: FIRST_TS },
-  type: "block_actions",
-  user: { id: "U1", username: "alice" },
-});
 
 const ROUTE = `/frontends/${AGENT}/${BINDING_ID}/events`;
 
@@ -891,97 +831,6 @@ describe("Slack attachments", () => {
   });
 });
 
-describe("Slack Approvals", () => {
-  it("posts a Block Kit prompt with four decision buttons once per Approval", async () => {
-    const { binding, web } = await setup();
-
-    await binding.deliver(requested);
-    await binding.deliver(requested);
-
-    const posts = web.posts();
-    const [prompt] = posts;
-
-    expect(posts).toHaveLength(1);
-    expect(prompt && threadOf(prompt)).toBe("1699.000006");
-    expect(JSON.stringify(prompt)).toContain("rm -rf &lt;tmp&gt;");
-    expect(buttonsOf(prompt)).toEqual(
-      ["allow_once", "allow_conversation", "allow_always", "deny"].map(
-        (decision) => ({
-          actionId: `wheatley_approval:${decision}`,
-          value: "ap-1",
-        })
-      )
-    );
-  });
-
-  it("submits a button click as a decision from the originating Chat", async () => {
-    const { binding, sink, socket } = await setup();
-
-    await binding.deliver(requested);
-    socket.emit("interactive", click("allow_conversation"));
-
-    await vi.waitFor(() => {
-      expect(sink.decisions).toEqual([
-        {
-          approvalId: "ap-1",
-          chatId: "C1:1699.000006",
-          resolution: { decision: "allow_conversation", resolvedBy: "Alice" },
-        },
-      ]);
-    });
-  });
-
-  it("ignores clicks from a Chat that is not allowed", async () => {
-    const { binding, sink, socket } = await setup();
-
-    socket.emit("interactive", click("deny", "C9"));
-    await binding.stop();
-
-    expect(sink.decisions).toEqual([]);
-  });
-
-  it("updates the prompt without buttons when the Approval ends, also after a restart", async () => {
-    const dataDir = await tempDir();
-    const first = await setup({ dataDir });
-
-    await first.binding.deliver(requested);
-    await first.binding.stop();
-
-    const second = await setup({ dataDir });
-
-    await second.binding.deliver(resolved);
-    await second.binding.deliver(resolved);
-
-    const [prompt] = first.web.posts();
-    const updates = second.web.updates();
-    const [update] = updates;
-
-    expect(updates).toHaveLength(1);
-    expect(update?.ts).toBe(FIRST_TS);
-    expect(prompt?.channel).toBe("C1");
-    expect(JSON.stringify(update)).toContain("Allowed for this Conversation");
-    expect(JSON.stringify(update)).not.toContain('"type":"actions"');
-  });
-
-  it("posts the outcome as a new message if it has no record of the prompt", async () => {
-    const { binding, web } = await setup();
-
-    await binding.deliver({
-      ...resolved,
-      approvalId: "ap-unknown",
-      decision: "timeout",
-      reason: "no answer <!channel>",
-    });
-
-    const [post] = web.posts();
-
-    expect(web.updates()).toEqual([]);
-    expect(post !== undefined && "text" in post ? post.text : "").toBe(
-      ":hourglass: Approval ap-unknown: Timed out by Alice. Reason: no answer &lt;!channel&gt;"
-    );
-  });
-});
-
 /** One `static_select` menu of a posted model picker. */
 interface PickerSelect {
   readonly actionId: string;
@@ -1277,9 +1126,7 @@ describe("Slack Events API webhook", () => {
   });
 
   it("handles signed Slash Command and interactivity forms", async () => {
-    const { binding, ingress, sink } = await webhookSetup();
-
-    await binding.deliver(otherPrompt);
+    const { ingress, sink } = await webhookSetup();
 
     const command = new URLSearchParams({
       channel_id: "C1",
@@ -1290,7 +1137,12 @@ describe("Slack Events API webhook", () => {
 
     const interaction = new URLSearchParams({
       payload: JSON.stringify({
-        actions: [{ action_id: "wheatley_approval:deny", value: "ap-9" }],
+        actions: [
+          {
+            action_id: "wheatley_model:0",
+            selected_option: { value: "openai/gpt-5" },
+          },
+        ],
         channel: { id: "C1" },
         type: "block_actions",
         user: { id: "U1" },
@@ -1306,21 +1158,23 @@ describe("Slack Events API webhook", () => {
 
     expect(responses.map((response) => response.status)).toEqual([200, 200]);
     await vi.waitFor(() => {
-      expect(sink.commandCalls).toEqual([
-        {
-          args: "x-1",
-          chatId: "C1",
-          name: "model",
-          senderDisplayName: "Alice",
-        },
-      ]);
-      expect(sink.decisions).toEqual([
-        {
-          approvalId: "ap-9",
-          chatId: "C1",
-          resolution: { decision: "deny", resolvedBy: "Alice" },
-        },
-      ]);
+      expect(sink.commandCalls).toHaveLength(2);
+      expect(sink.commandCalls).toEqual(
+        expect.arrayContaining([
+          {
+            args: "x-1",
+            chatId: "C1",
+            name: "model",
+            senderDisplayName: "Alice",
+          },
+          {
+            args: "openai/gpt-5",
+            chatId: "C1",
+            name: "model",
+            senderDisplayName: "Alice",
+          },
+        ])
+      );
     });
   });
 

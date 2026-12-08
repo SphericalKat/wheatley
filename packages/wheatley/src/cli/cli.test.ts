@@ -61,16 +61,18 @@ const scriptedIo = (input: readonly string[], isTTY = false): ScriptedIo => {
 const workspace = (): string =>
   path.join(home.dir, "agents", "home", WORKSPACE_DIR);
 
-/** The model's two turns: three Tool calls, then an answer that quotes the Tool results it saw. */
+/** The model's two turns: one Psychoscript Code Mode call that runs three Tools, then an answer that quotes the output. */
 const toolTurns = (): (AssistantMessage | FauxResponseFactory)[] => [
   fauxAssistantMessage(
     [
-      fauxToolCall("read_file", { path: "notes.txt" }),
-      fauxToolCall("write_file", {
-        content: "written by the agent",
-        path: "out/result.txt",
+      fauxToolCall("execute_code", {
+        code: [
+          'const a = await read_file({ path: "notes.txt" });',
+          'const b = await write_file({ content: "written by the agent", path: "out/result.txt" });',
+          'const c = await shell({ command: "cat out/result.txt | tr a-z A-Z" });',
+          'return [a, b, c].join(" | ");',
+        ].join("\n"),
       }),
-      fauxToolCall("shell", { command: "cat out/result.txt | tr a-z A-Z" }),
     ],
     { stopReason: "toolUse" }
   ),
@@ -95,9 +97,6 @@ const writeConfig = async (dir: string): Promise<void> => {
       "agents:",
       "  home:",
       `    model: ${FAKE_PROVIDER}/${llm.modelId}`,
-      "    permissionPolicy:",
-      "      - tool: '*'",
-      "        action: allow",
       "",
     ].join("\n")
   );
@@ -202,9 +201,7 @@ describe("wheatley chat", () => {
     const output = terminal.stdout();
 
     expect(code).toBe(0);
-    expect(output).toContain("  [read_file]");
-    expect(output).toContain("  [write_file]");
-    expect(output).toContain("  [shell]");
+    expect(output).toContain("  [execute_code]");
     expect(output).toContain(
       "home> Results: remember the milk | Wrote 20 bytes to"
     );

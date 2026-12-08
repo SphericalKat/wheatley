@@ -129,10 +129,8 @@ const createRouter = () => {
 
     if (lastText.startsWith(FLUSH_MARKER)) {
       return fauxAssistantMessage(
-        fauxToolCall("memory_write", {
-          content: FLUSH_FACT,
-          mode: "append",
-          name: "MEMORY",
+        fauxToolCall("execute_code", {
+          code: `return await memory_write(${JSON.stringify({ content: FLUSH_FACT, mode: "append", name: "MEMORY" })});`,
         }),
         { stopReason: "toolUse" }
       );
@@ -140,24 +138,21 @@ const createRouter = () => {
 
     if (lastText.startsWith("remember")) {
       return fauxAssistantMessage(
-        [
-          fauxToolCall("memory_write", {
-            content: TURN_FACT,
-            mode: "append",
-            name: "MEMORY",
-          }),
-          fauxToolCall("memory_write", {
-            content: TRAVEL_NOTE,
-            name: "travel",
-          }),
-        ],
+        fauxToolCall("execute_code", {
+          code: [
+            `await memory_write(${JSON.stringify({ content: TURN_FACT, mode: "append", name: "MEMORY" })});`,
+            `return await memory_write(${JSON.stringify({ content: TRAVEL_NOTE, name: "travel" })});`,
+          ].join("\n"),
+        }),
         { stopReason: "toolUse" }
       );
     }
 
     if (lastText.startsWith("look up")) {
       return fauxAssistantMessage(
-        fauxToolCall("memory_search", { query: "Lisbon" }),
+        fauxToolCall("execute_code", {
+          code: 'return await memory_search({ query: "Lisbon" });',
+        }),
         { stopReason: "toolUse" }
       );
     }

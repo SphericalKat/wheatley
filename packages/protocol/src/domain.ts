@@ -4,7 +4,6 @@ import type { Static } from "typebox";
 import {
   CRON_EXPRESSION_MIN_LENGTH,
   DELIVERY_PREVIEW_MAX_LENGTH,
-  DISPLAY_NAME_MAX_LENGTH,
   TRIGGER_NAME_MAX_LENGTH,
 } from "./limits.js";
 

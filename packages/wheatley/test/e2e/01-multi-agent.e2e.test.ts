@@ -153,7 +153,9 @@ it("gives each Agent its own harness.sqlite, agent.sqlite, workspace, Chats, Run
   // A Tool of one Agent writes into that Agent's workspace only.
   h.llm.faux.setResponses([
     fauxAssistantMessage(
-      fauxToolCall("write_file", { content: "from alpha", path: "note.txt" }),
+      fauxToolCall("execute_code", {
+        code: 'return await write_file({ content: "from alpha", path: "note.txt" });',
+      }),
       { stopReason: "toolUse" }
     ),
     fauxAssistantMessage("Saved"),

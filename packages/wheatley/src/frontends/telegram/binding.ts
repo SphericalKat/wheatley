@@ -11,7 +11,6 @@ import type {
 } from "@wheatley-ai/sdk";
 import { Value } from "typebox/value";
 
-import { ApprovalPromptStore } from "./approvals.js";
 import { createAllowlist, parseChatKey } from "./chat-key.js";
 import { TelegramUpdateSchema } from "./client.js";
 import type { BotIdentity, TelegramClient, TelegramUpdate } from "./client.js";
@@ -64,7 +63,6 @@ export const createTelegramBinding = (
   }
 
   const isAllowed = createAllowlist(config.allowedChatIds);
-  const approvals = new ApprovalPromptStore(ctx.dataDir);
   const pickers = createPickerStore(ctx.dataDir);
 
   const live = new LiveRuns(client, log, {
@@ -73,7 +71,6 @@ export const createTelegramBinding = (
   });
 
   const deliver = createDeliverer({
-    approvals,
     client,
     isAllowed,
     live,
@@ -83,7 +80,6 @@ export const createTelegramBinding = (
   });
 
   const handle = createUpdateHandler({
-    approvals,
     client,
     config,
     ctx,
@@ -147,7 +143,6 @@ export const createTelegramBinding = (
       }
     },
     start: async (activeSink: FrontendSink): Promise<void> => {
-      await approvals.load();
       await pickers.load();
       bot = await client.getMe();
       sink = activeSink;

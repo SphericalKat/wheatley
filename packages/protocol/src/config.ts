@@ -1,11 +1,7 @@
 import { Type } from "typebox";
 import type { Static } from "typebox";
 
-import {
-  AgentNameSchema,
-  DurationSchema,
-  SecretNameSchema,
-} from "./domain.js";
+import { AgentNameSchema, DurationSchema, SecretNameSchema } from "./domain.js";
 import type { ModelRef } from "./domain.js";
 import { CRON_EXPRESSION_MIN_LENGTH, MAX_TCP_PORT } from "./limits.js";
 import { decode } from "./validation.js";
