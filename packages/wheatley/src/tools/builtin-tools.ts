@@ -1,4 +1,3 @@
-import type { PermissionAction } from "@wheatley-ai/protocol";
 import type { JsonSchema, Tool, ToolResult } from "@wheatley-ai/sdk";
 
 import type {
@@ -11,24 +10,10 @@ import { readFileTool } from "./read-file.js";
 import { shellTool } from "./shell.js";
 import { writeFileTool } from "./write-file.js";
 
-/**
- * The built-in Tools and the action of each when no Permission Policy rule matches. Reading is safe. Writing files and
- * running commands change the host, so they ask first (ADR 0011).
- */
+/** The built-in Tools. */
 export const BUILTIN_TOOLS: readonly {
   readonly tool: Tool;
-  readonly defaultAction: PermissionAction;
-}[] = [
-  { defaultAction: "allow", tool: readFileTool },
-  { defaultAction: "ask", tool: writeFileTool },
-  { defaultAction: "ask", tool: shellTool },
-];
-
-/** Returns the default action of a built-in Tool, or `undefined` for any other Tool. */
-export const builtinDefaultAction = (
-  toolName: string
-): PermissionAction | undefined =>
-  BUILTIN_TOOLS.find(({ tool }) => tool.name === toolName)?.defaultAction;
+}[] = [{ tool: readFileTool }, { tool: writeFileTool }, { tool: shellTool }];
 
 const errorResult = (message: string): ToolResult => ({
   content: [{ text: message, type: "text" }],
@@ -77,7 +62,6 @@ export const createBuiltinToolProvider = (): ToolProvider => {
     health: () => [],
     tools: (): readonly ToolDescriptor[] =>
       [...tools.entries()].map(([name, entry]) => ({
-        defaultAction: entry.defaultAction,
         description: entry.tool.description,
         inputSchema: plainSchema(entry.tool),
         name,

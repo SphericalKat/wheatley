@@ -5,13 +5,11 @@ import { Value } from "typebox/value";
 import {
   AgentNameSchema,
   AgentStateSchema,
-  ApprovalOutcomeSchema,
   ChatMessageSchema,
   FailedDeliverySchema,
   IdSchema,
   LogRecordSchema,
   MemoryNameSchema,
-  PendingApprovalSchema,
   PendingRestartSchema,
   RunSummarySchema,
   TriggerSchema,
@@ -32,18 +30,6 @@ export const events = {
     agent: AgentNameSchema,
     error: Type.Optional(Type.String()),
     state: AgentStateSchema,
-  }),
-  /** Every client receives it. The first `approvals.decide` call wins. */
-  "approval.requested": Type.Object({
-    agent: AgentNameSchema,
-    approval: PendingApprovalSchema,
-  }),
-  "approval.resolved": Type.Object({
-    agent: AgentNameSchema,
-    approvalId: IdSchema,
-    decision: ApprovalOutcomeSchema,
-    reason: Type.Optional(Type.String()),
-    resolvedBy: Type.Optional(Type.String()),
   }),
   /** A message in the Agent's CLI Chat, from any client or the Agent. */
   "chat.message": Type.Object({
@@ -134,7 +120,6 @@ export const EVENT_NAMES: readonly EventName[] =
 /** An event topic: the part of an event name before the dot. `events.subscribe` filters by topic. */
 export const EventTopicSchema = Type.Union([
   Type.Literal("agent"),
-  Type.Literal("approval"),
   Type.Literal("chat"),
   Type.Literal("config"),
   Type.Literal("delivery"),

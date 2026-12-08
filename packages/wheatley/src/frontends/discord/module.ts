@@ -9,7 +9,7 @@ import { discordConfigSchema, parseDiscordConfig } from "./config.js";
 /** The `type` of a Discord Frontend Binding in `config.yaml`. */
 const DISCORD_FRONTEND_TYPE = "discord";
 
-/** The Discord Frontend keeps no tables in `agent.sqlite`. It stores Approval prompts in the binding's `dataDir`. */
+/** The Discord Frontend keeps no tables in `agent.sqlite`. It stores model pickers in the binding's `dataDir`. */
 export const discordMigrations: readonly Migration[] = [];
 
 /** The Discord Frontend handles no JSON-RPC methods. Binding status comes from the Agent. */

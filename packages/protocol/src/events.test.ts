@@ -14,7 +14,7 @@ describe("eventTopic", () => {
   });
 
   it("uses the part before the dot", () => {
-    expect(eventTopic("approval.requested")).toBe("approval");
+    expect(eventTopic("agent.status")).toBe("agent");
     expect(eventTopic("run.toolFinished")).toBe("run");
   });
 });

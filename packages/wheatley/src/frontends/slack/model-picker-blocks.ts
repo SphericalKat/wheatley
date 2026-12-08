@@ -1,7 +1,10 @@
 import type { AvailableModel, ModelPicker, ModelRef } from "@wheatley-ai/sdk";
 
-import { escapeMrkdwn } from "./approval-blocks.js";
-import type { SlackBlocks } from "./approval-blocks.js";
+import type { SlackBlocks } from "./slack-client.js";
+
+/** Escapes the three characters that Slack `mrkdwn` reserves. */
+const escapeMrkdwn = (text: string): string =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 /** The `action_id` prefix of the model select menus. The selected option value is `<provider>/<id>`. */
 export const MODEL_ACTION_PREFIX = "wheatley_model:";

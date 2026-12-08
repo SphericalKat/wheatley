@@ -7,7 +7,6 @@ import type {
   FailedDelivery,
   LogRecord,
   ModelRef,
-  PendingApproval,
   PendingRestart,
   RunSummary,
   RunTimelineItem,
@@ -50,7 +49,6 @@ export interface FixtureState {
   config: DeploymentConfig;
   pendingRestart: PendingRestart[];
   runtime: Map<string, FixtureAgentRuntime>;
-  approvals: PendingApproval[];
   deliveries: FailedDelivery[];
   secrets: Map<string, FixtureSecret>;
   logs: LogRecord[];
@@ -81,7 +79,6 @@ const at = (now: number, minutesAgo: number): string =>
 const fixtureConfig = (): DeploymentConfig => ({
   agents: {
     home: {
-      approvalTimeout: "15m",
       frontends: [
         {
           config: {
@@ -102,10 +99,6 @@ const fixtureConfig = (): DeploymentConfig => ({
       },
       memory: { maxChars: DEFAULT_MEMORY_MAX_CHARS },
       model: "anthropic/claude-sonnet-4-5",
-      permissionPolicy: [
-        { action: "allow", tool: "read_file" },
-        { action: "ask", tool: "shell" },
-      ],
       plugins: [{ source: "./plugins/notes" }],
     },
     work: {
@@ -136,14 +129,14 @@ export const FIXTURE_MODELS: readonly AvailableModel[] = [
 export const createFixtureState = (now: number): FixtureState => {
   const config = fixtureConfig();
 
-  const waitingRun: RunSummary = {
+  const activeRun: RunSummary = {
     agent: "home",
     conversationId: "conv-home",
     endedAt: null,
     origin: { bindingId: "telegram", chatId: "1001", kind: "chat" },
     runId: "run-2",
     startedAt: at(now, 2),
-    status: "waiting_approval",
+    status: "running",
   };
 
   const finishedRun: RunSummary = {
@@ -159,19 +152,6 @@ export const createFixtureState = (now: number): FixtureState => {
   };
 
   return {
-    approvals: [
-      {
-        agent: "home",
-        approvalId: "approval-1",
-        chat: { bindingId: "telegram", chatId: "1001" },
-        conversationId: "conv-home",
-        createdAt: at(now, 2),
-        expiresAt: at(now, -13),
-        inputPreview: '{"command":"ls -la ~/Downloads"}',
-        runId: "run-2",
-        toolName: "shell",
-      },
-    ],
     chat: new Map([
       [
         "home",
@@ -274,7 +254,7 @@ export const createFixtureState = (now: number): FixtureState => {
     pendingRestart: [],
     raw: configToYaml(config),
     revision: 1,
-    runs: [waitingRun, finishedRun],
+    runs: [activeRun, finishedRun],
     runtime: new Map([
       ["home", { lastError: null, restartBackoffMs: null, state: "running" }],
       ["work", { lastError: null, restartBackoffMs: null, state: "running" }],
@@ -348,30 +328,21 @@ export const createFixtureState = (now: number): FixtureState => {
             kind: "user_message",
             text: "Clean up my downloads folder.",
           },
-          {
-            approvalId: "approval-1",
-            at: at(now, 2),
-            kind: "approval",
-            toolName: "shell",
-          },
         ],
       ],
     ]),
     tools: [
       {
-        action: "allow",
         description: "Reads a file.",
         name: "read_file",
         source: "builtin",
       },
       {
-        action: "ask",
         description: "Runs a shell command.",
         name: "shell",
         source: "builtin",
       },
       {
-        action: "ask",
         description: "Adds a note.",
         name: "notes:add",
         source: "plugin",

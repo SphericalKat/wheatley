@@ -9,7 +9,6 @@ import type {
   FrontendContext,
   FrontendSink,
   InboundCommand,
-  InboundDecision,
   InboundMessage,
   JsonObject,
   JsonValue,
@@ -280,8 +279,6 @@ let root = "";
 let logs: LogRecord[] = [];
 let sent: InboundMessage[] = [];
 let commands: InboundCommand[] = [];
-let decisions: InboundDecision[] = [];
-let decisionWins = true;
 let fetchFile = vi.fn<typeof fetch>();
 let binding: FrontendBinding | undefined;
 
@@ -317,12 +314,6 @@ const sink: FrontendSink = {
     commands.push(command);
   },
   commands: BUILTIN_COMMANDS,
-  decide: async (decision) => {
-    await Promise.resolve();
-    decisions.push(decision);
-
-    return decisionWins;
-  },
   send: async (message) => {
     await Promise.resolve();
     sent.push(message);
@@ -481,26 +472,12 @@ const selectChoice = (
   return interaction satisfies StringSelectInteraction;
 };
 
-const approvalRequest = (approvalId: string): Delivery => ({
-  approvalId,
-  chatId: CHANNEL,
-  expiresAt: "2026-11-26T10:00:00.000Z",
-  inputPreview: '{"command":"ls"}',
-  kind: "approval_requested",
-  messageId: `out-${approvalId}`,
-  runId: "run-1",
-  toolName: "shell",
-});
-
 const buttonsIn = (
   row: MessageRow | undefined
 ): InteractionButtonComponentData[] =>
   (row?.components ?? []).filter(
     (component) => component.type === ComponentType.Button
   );
-
-const buttonsOf = (message: FakeMessage | undefined) =>
-  buttonsIn(message?.payload.components?.[0]);
 
 const selectIn = (
   row: MessageRow | undefined
@@ -532,8 +509,6 @@ beforeEach(async () => {
   logs = [];
   sent = [];
   commands = [];
-  decisions = [];
-  decisionWins = true;
   fetchFile = vi.fn<typeof fetch>();
   binding = undefined;
   clients = [];
@@ -988,103 +963,6 @@ it("uploads outbound attachments and rejects files over the limit as permanent",
       text: "",
     })
   ).rejects.toMatchObject({ kind: "permanent", name: "DeliveryError" });
-});
-
-it("shows four Approval buttons and submits a press as a decision", async () => {
-  const client = await startBinding();
-
-  await binding?.deliver(approvalRequest("ap-1"));
-  await binding?.deliver(approvalRequest("ap-1"));
-  const target = channel(CHANNEL);
-  const buttons = buttonsOf(target.sent[0]);
-
-  expect(target.sent).toHaveLength(1);
-  expect(target.sent[0]?.payload.content).toContain("`shell`");
-  expect(
-    buttons.map((button) => [button.label, button.disabled])
-  ).toStrictEqual([
-    ["Allow once", false],
-    ["Allow in Conversation", false],
-    ["Always allow", false],
-    ["Deny", false],
-  ]);
-
-  const press = buttonPress(CHANNEL, buttons[1]?.customId ?? "");
-  client.emitInteraction(press);
-  await settle();
-
-  expect(decisions).toStrictEqual([
-    {
-      approvalId: "ap-1",
-      chatId: CHANNEL,
-      resolution: { decision: "allow_conversation", resolvedBy: "Ada" },
-    },
-  ]);
-
-  const [update] = press.editReply.mock.calls[0] ?? [];
-
-  expect(update?.content).toContain("Allowed for this Conversation** by Ada");
-  expect(
-    update?.components?.[0]?.components.map((button) => button.disabled)
-  ).toStrictEqual([true, true, true, true]);
-});
-
-it("tells the Sender when a pressed Approval already ended", async () => {
-  const client = await startBinding();
-  decisionWins = false;
-
-  await binding?.deliver(approvalRequest("ap-2"));
-  const [deny] = buttonsOf(channel(CHANNEL).sent[0]).slice(-1);
-  const press = buttonPress(CHANNEL, deny?.customId ?? "");
-  client.emitInteraction(press);
-  await settle();
-
-  expect(
-    decisions.map((decision) => decision.resolution.decision)
-  ).toStrictEqual(["deny"]);
-  expect(press.editReply).not.toHaveBeenCalled();
-  expect(press.followUp).toHaveBeenCalledWith({
-    content: "This Approval already ended.",
-    flags: MessageFlags.Ephemeral,
-  });
-});
-
-it("ignores Approval presses from a Chat that is not allowed", async () => {
-  const client = await startBinding();
-
-  await binding?.deliver(approvalRequest("ap-3"));
-  const [first] = buttonsOf(channel(CHANNEL).sent[0]);
-  const press = buttonPress(OTHER_CHANNEL, first?.customId ?? "");
-  client.emitInteraction(press);
-  await settle();
-
-  expect(decisions).toStrictEqual([]);
-  expect(press.deferUpdate).not.toHaveBeenCalled();
-});
-
-it("disables the buttons on approval_resolved, also after a restart", async () => {
-  await startBinding();
-  await binding?.deliver(approvalRequest("ap-4"));
-  await binding?.stop();
-
-  await startBinding();
-  await binding?.deliver({
-    approvalId: "ap-4",
-    chatId: CHANNEL,
-    decision: "timeout",
-    kind: "approval_resolved",
-    messageId: "resolved-4",
-  });
-
-  const [prompt] = channel(CHANNEL).sent;
-
-  expect(prompt?.payload.content).toContain("**Timed out**");
-  expect(buttonsOf(prompt).map((button) => button.disabled)).toStrictEqual([
-    true,
-    true,
-    true,
-    true,
-  ]);
 });
 
 it("maps Discord failures to permanent and retryable delivery errors", async () => {

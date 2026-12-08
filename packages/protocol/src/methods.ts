@@ -6,7 +6,6 @@ import {
   AgentHealthSchema,
   AgentNameSchema,
   AgentStateSchema,
-  ApprovalResolutionSchema,
   AttachmentUploadSchema,
   AvailableModelSchema,
   BindingStatusSchema,
@@ -27,7 +26,6 @@ import {
   MemorySearchHitSchema,
   MemorySearchScopeSchema,
   ModelRefSchema,
-  PendingApprovalSchema,
   PendingRestartSchema,
   RunSummarySchema,
   RunTimelineItemSchema,
@@ -110,25 +108,10 @@ export const methods = {
   "agents.start": method(agentParams, Type.Object({ state: AgentStateSchema })),
   "agents.stop": method(agentParams, Type.Object({ state: AgentStateSchema })),
 
-  "approvals.decide": method(
-    params({
-      agent: AgentNameSchema,
-      approvalId: IdSchema,
-      resolution: ApprovalResolutionSchema,
-    }),
-    /** `accepted` is false if another decision won or the Approval ended. */
-    Type.Object({ accepted: Type.Boolean() })
-  ),
-  "approvals.list": method(
-    params({ agent: Type.Optional(AgentNameSchema) }),
-    Type.Object({ approvals: Type.Array(PendingApprovalSchema) })
-  ),
-
   /**
    * Sends a one-shot prompt for `wheatley ask`. Resolves once the Agent stored the message and its Run. The Run uses
    * the CLI Chat's current Conversation (`cli` binding, Chat `default`), as `chat.send` does, so the dashboard shows it.
    *
-   * `interactive: false` (for a CLI without a TTY) makes the gate deny every `ask` Tool without a prompt (ADR 0011).
    * The client matches the reply by `runId`: the `chat.message` event with that `runId`, then `run.finished`.
    */
   "chat.ask": method(

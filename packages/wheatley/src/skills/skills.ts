@@ -50,7 +50,6 @@ const readSkillInputSchema: JsonSchema = {
 };
 
 const readSkillDescriptor: ToolDescriptor = {
-  defaultAction: "allow",
   description:
     "Loads a Skill from the Skill catalog. Pass name to read the full instructions of the Skill. Pass name and path to read one bundled file of the Skill.",
   inputSchema: readSkillInputSchema,

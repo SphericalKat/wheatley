@@ -14,7 +14,7 @@ import {
 export const TELEGRAM_FRONTEND_TYPE = "telegram";
 
 /**
- * The `agent.sqlite` migrations of the Telegram Frontend. It has none: it keeps its Approval prompts in the binding's
+ * The `agent.sqlite` migrations of the Telegram Frontend. It has none: it keeps its model pickers in the binding's
  * `FrontendContext.dataDir`.
  */
 export const telegramMigrations: readonly Migration[] = [];

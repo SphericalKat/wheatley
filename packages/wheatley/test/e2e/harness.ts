@@ -262,7 +262,6 @@ const fullAgentConfig = (
   llm: FakeLlm,
   config: HarnessAgentConfig
 ): AgentConfig => ({
-  permissionPolicy: [{ action: "allow", tool: "*" }],
   ...config,
   model: config.model ?? `${FAKE_PROVIDER}/${llm.modelId}`,
 });

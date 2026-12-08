@@ -346,7 +346,6 @@ it(
     expect(
       provider.tools().find((tool) => tool.name === "mcp:local:echo")
     ).toMatchObject({
-      defaultAction: "ask",
       description: "Returns the text",
       inputSchema: { properties: { text: { type: "string" } } },
       source: "mcp",

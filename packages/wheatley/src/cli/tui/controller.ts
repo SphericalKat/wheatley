@@ -1,13 +1,7 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 
-import type {
-  ApprovalDecision,
-  ChatMessage,
-  PendingApproval,
-  RpcEvent,
-  RunSummary,
-} from "@wheatley-ai/protocol";
+import type { ChatMessage, RpcEvent, RunSummary } from "@wheatley-ai/protocol";
 import { parseCommandText } from "@wheatley-ai/sdk";
 
 import { errorMessage } from "../../core/error-message.js";
@@ -96,7 +90,6 @@ export interface ChatView {
   /** The rendered, unfinished last block of a streamed reply, or no lines. */
   readonly live: readonly MarkdownLine[];
   readonly activity: Activity | undefined;
-  readonly approval: PendingApproval | undefined;
   /** The open `/model` picker. It replaces the input box until the Sender chooses or cancels. */
   readonly picker: ModelPicker | undefined;
   readonly model: string | undefined;
@@ -176,7 +169,6 @@ export class ChatController {
     this.#view = {
       activity: undefined,
       agent: options.agent,
-      approval: undefined,
       entries: [{ id: this.#id(), kind: "banner" }],
       extensions: undefined,
       live: [],
@@ -220,7 +212,7 @@ export class ChatController {
     });
     await client.request("events.subscribe", {
       agents: [agent],
-      topics: ["chat", "run", "approval"],
+      topics: ["chat", "run"],
     });
 
     try {
@@ -284,46 +276,6 @@ export class ChatController {
     }
 
     return undefined;
-  };
-
-  /** Answers the open Approval. */
-  readonly decide = async (
-    decision: ApprovalDecision,
-    reason?: string
-  ): Promise<void> => {
-    const { approval } = this.#view;
-
-    if (approval === undefined) {
-      return;
-    }
-
-    this.#state.removeApproval(approval.approvalId);
-    this.#refreshStatus();
-
-    try {
-      const { accepted } = await this.#options.client.request(
-        "approvals.decide",
-        {
-          agent: this.#options.agent,
-          approvalId: approval.approvalId,
-          resolution: { decision, reason, resolvedBy: "cli" },
-        }
-      );
-
-      if (!accepted) {
-        this.#append({
-          kind: "notice",
-          text: "The Approval already ended.",
-          tone: "dim",
-        });
-      }
-    } catch (error) {
-      this.#append({
-        kind: "notice",
-        text: `✗ Cannot decide the Approval: ${errorMessage(error)}`,
-        tone: "error",
-      });
-    }
   };
 
   /** Applies a key press to the open picker. */
@@ -679,10 +631,6 @@ export class ChatController {
       this.#onRunEvent(event);
     } else if (event.name === "chat.message") {
       this.#onMessage(event.payload.message);
-    } else if (event.name === "approval.requested") {
-      this.#options.control(
-        notification(`${event.payload.approval.toolName} needs approval`)
-      );
     }
 
     this.#refreshStatus();
@@ -873,9 +821,8 @@ export class ChatController {
     }
   };
 
-  /** Keeps the open Approval and the activity in step with the chat state. */
+  /** Keeps the activity in step with the chat state. */
   readonly #refreshStatus = (): void => {
-    const [approval] = this.#state.approvals;
     let { activity } = this.#view;
 
     if (this.#shell === undefined && !this.#state.busy) {
@@ -887,8 +834,8 @@ export class ChatController {
       };
     }
 
-    if (approval !== this.#view.approval || activity !== this.#view.activity) {
-      this.#update({ activity, approval });
+    if (activity !== this.#view.activity) {
+      this.#update({ activity });
     }
   };
 

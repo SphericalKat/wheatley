@@ -7,10 +7,7 @@ export const TOOL_OUTPUT_PREVIEW_MAX_LENGTH = 500;
 /** The maximum length of the message preview of a failed delivery. */
 export const DELIVERY_PREVIEW_MAX_LENGTH = 500;
 
-/** The maximum length of the reason on an Approval decision. */
-export const APPROVAL_REASON_MAX_LENGTH = 2000;
-
-/** The maximum length of a person's display name, for example a message sender or an Approval resolver. */
+/** The maximum length of a person's display name, for example a message sender. */
 export const DISPLAY_NAME_MAX_LENGTH = 200;
 
 /** The maximum length of a Trigger name. */

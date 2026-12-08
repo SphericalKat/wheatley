@@ -1,12 +1,7 @@
 import { Type } from "typebox";
 import type { Static } from "typebox";
 
-import {
-  AgentNameSchema,
-  DurationSchema,
-  PermissionRuleSchema,
-  SecretNameSchema,
-} from "./domain.js";
+import { AgentNameSchema, DurationSchema, SecretNameSchema } from "./domain.js";
 import type { ModelRef } from "./domain.js";
 import { CRON_EXPRESSION_MIN_LENGTH, MAX_TCP_PORT } from "./limits.js";
 import { decode } from "./validation.js";
@@ -294,8 +289,8 @@ export type FrontendBindingConfig = Static<typeof FrontendBindingConfigSchema>;
 /** Settings of one Agent. */
 export const AgentConfigSchema = Type.Object(
   {
-    /** The Approval timeout. The default is `15m`; `null` disables the timeout (ADR 0011). */
-    approvalTimeout: Type.Optional(Type.Union([DurationSchema, Type.Null()])),
+    /** Enables Psychoscript Code Mode for this Agent. Enabled by default when omitted. */
+    codemode: Type.Optional(Type.Boolean()),
     frontends: Type.Optional(Type.Array(FrontendBindingConfigSchema)),
     instructions: Type.Optional(Type.String()),
     maxConcurrentRuns: Type.Optional(Type.Integer({ minimum: 1 })),
@@ -308,8 +303,6 @@ export const AgentConfigSchema = Type.Object(
     ),
     memory: Type.Optional(MemoryConfigSchema),
     model: ModelIdSchema,
-    /** Ordered rules. The first match wins. */
-    permissionPolicy: Type.Optional(Type.Array(PermissionRuleSchema)),
     plugins: Type.Optional(Type.Array(PluginConfigSchema)),
     skills: Type.Optional(
       Type.Object(

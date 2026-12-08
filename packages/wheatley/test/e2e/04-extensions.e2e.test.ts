@@ -1,7 +1,7 @@
 // Flow 4 of issue #50: Plugin, MCP Server, and Skill loading with Permission Policy enforcement and namespaced Tool
 // names. A broken Plugin degrades only itself.
 import { once } from "node:events";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -20,10 +20,9 @@ import {
   fromJsonSchema,
   McpServer,
 } from "@modelcontextprotocol/server";
-import type { ApprovalRequestedDelivery } from "@wheatley-ai/sdk";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
-import { startHarness, waitFor } from "./harness.js";
+import { startHarness } from "./harness.js";
 import type { Harness } from "./harness.js";
 
 const FIXTURES = path.join(import.meta.dirname, "fixtures", "04-extensions");
@@ -253,16 +252,6 @@ const systemText = (messages: readonly Message[]): string =>
     })
     .join("\n");
 
-const exists = async (target: string): Promise<boolean> => {
-  try {
-    await stat(target);
-
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 let h: Harness;
 let http: HttpMcpServer;
 
@@ -288,11 +277,6 @@ beforeEach(async () => {
             url: http.url,
           },
         },
-        permissionPolicy: [
-          { action: "deny", tool: "notes:wipe" },
-          { action: "allow", tool: "notes:*" },
-          { action: "allow", tool: "mcp:local:*" },
-        ],
         plugins: [
           { config: { prefix: "noted: " }, source: NOTES_PLUGIN },
           { source: BROKEN_PLUGIN },
@@ -310,7 +294,7 @@ afterEach(async () => {
   await http.close();
 });
 
-it("lists namespaced Plugin, MCP, and Skill Tools with Policy actions, and a broken Plugin fails alone", async () => {
+it("lists namespaced Plugin, MCP, and Skill Tools, and a broken Plugin fails alone", async () => {
   const session = await h.connect();
   const status = await session.request("system.status", {});
 
@@ -321,16 +305,16 @@ it("lists namespaced Plugin, MCP, and Skill Tools with Policy actions, and a bro
   const listed = await session.request("extensions.list", { agent: "home" });
 
   const tools = Object.fromEntries(
-    listed.tools.map((tool) => [tool.name, [tool.source, tool.action]])
+    listed.tools.map((tool) => [tool.name, tool.source])
   );
 
   expect(tools).toMatchObject({
-    "mcp:local:echo": ["mcp", "allow"],
-    "mcp:local:read-token": ["mcp", "allow"],
-    "mcp:remote:add": ["mcp", "ask"],
-    "notes:add": ["plugin", "allow"],
-    "notes:wipe": ["plugin", "deny"],
-    read_skill: ["builtin", "allow"],
+    "mcp:local:echo": "mcp",
+    "mcp:local:read-token": "mcp",
+    "mcp:remote:add": "mcp",
+    "notes:add": "plugin",
+    "notes:wipe": "plugin",
+    read_skill: "builtin",
   });
   expect(
     Object.keys(tools).filter((name) => name.startsWith("broken"))
@@ -363,13 +347,21 @@ it("runs allowed Plugin and stdio MCP Tools and returns their results to the mod
     reply(
       fauxAssistantMessage(
         [
-          fauxToolCall("notes__add", { text: "buy milk" }, { id: "call-add" }),
           fauxToolCall(
-            "mcp__local__echo",
-            { text: "ping" },
+            "execute_code",
+            { code: 'return await notes.add({ text: "buy milk" });' },
+            { id: "call-add" }
+          ),
+          fauxToolCall(
+            "execute_code",
+            { code: 'return await mcp.local.echo({ text: "ping" });' },
             { id: "call-echo" }
           ),
-          fauxToolCall("mcp__local__read-token", {}, { id: "call-token" }),
+          fauxToolCall(
+            "execute_code",
+            { code: "return await mcp.local.read_token();" },
+            { id: "call-token" }
+          ),
         ],
         { stopReason: "toolUse" }
       )
@@ -396,97 +388,11 @@ it("runs allowed Plugin and stdio MCP Tools and returns their results to the mod
 
   const finished = await session.waitForEvent(
     "run.toolFinished",
-    (event) => event.toolName === "mcp:local:read-token"
+    (event) => event.toolCallId === "call-token"
   );
 
   expect(finished.isError).toBe(false);
   expect(finished.outputPreview).not.toContain(STDIO_TOKEN);
-});
-
-it("denies a Tool that the Permission Policy denies and asks before a default-ask MCP Tool", async () => {
-  h.llm.faux.setResponses([
-    reply(
-      fauxAssistantMessage(
-        fauxToolCall("notes__wipe", {}, { id: "call-wipe" }),
-        {
-          stopReason: "toolUse",
-        }
-      )
-    ),
-    reply(
-      fauxAssistantMessage(
-        fauxToolCall("mcp__remote__add", { a: 2, b: 3 }, { id: "call-sum" }),
-        { stopReason: "toolUse" }
-      )
-    ),
-    reply(fauxAssistantMessage("The sum is 5")),
-  ]);
-
-  await h.frontend.send("home", BINDING, CHAT, "Wipe, then add 2 and 3");
-
-  const binding = h.frontend.binding("home", BINDING);
-
-  const approval = await waitFor(
-    () =>
-      binding.deliveries.find(
-        (delivery): delivery is ApprovalRequestedDelivery =>
-          delivery.kind === "approval_requested"
-      ),
-    "the Approval request for mcp:remote:add"
-  );
-
-  expect(approval.toolName).toBe("mcp:remote:add");
-  expect(http.calls()).toBe(0);
-
-  await expect(
-    h.frontend.decide("home", BINDING, CHAT, approval.approvalId, {
-      decision: "allow_once",
-    })
-  ).resolves.toBe(true);
-
-  const final = await waitFor(
-    () =>
-      binding.deliveries.find(
-        (delivery) =>
-          delivery.kind === "message" && delivery.text === "The sum is 5"
-      ),
-    "the final reply"
-  );
-
-  expect(final).toMatchObject({ chatId: CHAT, source: "reply" });
-
-  expect(toolResultOf("call-wipe")).toMatchObject({ isError: true });
-  expect(textOf(toolResultOf("call-wipe"))).toContain(
-    "The Permission Policy denies notes:wipe"
-  );
-  expect(
-    await exists(path.join(h.agentDir(), "plugins", "notes", "wiped"))
-  ).toBe(false);
-
-  expect(http.calls()).toBe(1);
-  expect(JSON.parse(textOf(toolResultOf("call-sum")))).toEqual({ sum: 5 });
-});
-
-it("refuses a default-ask MCP Tool in a non-interactive Run without calling the server", async () => {
-  h.llm.faux.setResponses([
-    reply(
-      fauxAssistantMessage(
-        fauxToolCall("mcp__remote__add", { a: 1, b: 1 }, { id: "call-sum" }),
-        { stopReason: "toolUse" }
-      )
-    ),
-    reply(fauxAssistantMessage("I could not add")),
-  ]);
-
-  const asked = await h.cli(["ask", "--agent", "home", "Add 1 and 1"]);
-
-  expect(asked).toMatchObject({ code: 0 });
-  expect(asked.stdout).toContain("I could not add");
-  expect(toolResultOf("call-sum")).toMatchObject({ isError: true });
-  expect(textOf(toolResultOf("call-sum"))).toContain(
-    "mcp:remote:add needs an Approval"
-  );
-  expect(http.calls()).toBe(0);
 });
 
 it("offers the Skill catalog in the instructions and discloses a Skill and its bundled file with read_skill", async () => {
@@ -495,16 +401,22 @@ it("offers the Skill catalog in the instructions and discloses a Skill and its b
       fauxAssistantMessage(
         [
           fauxToolCall(
-            "read_skill",
-            { name: "greeting" },
+            "execute_code",
+            { code: 'return await read_skill({ name: "greeting" });' },
             { id: "call-skill" }
           ),
           fauxToolCall(
-            "read_skill",
-            { name: "greeting", path: "references/phrases.md" },
+            "execute_code",
+            {
+              code: 'return await read_skill({ name: "greeting", path: "references/phrases.md" });',
+            },
             { id: "call-file" }
           ),
-          fauxToolCall("read_skill", { name: "mismatch" }, { id: "call-bad" }),
+          fauxToolCall(
+            "execute_code",
+            { code: 'return await read_skill({ name: "mismatch" });' },
+            { id: "call-bad" }
+          ),
         ],
         { stopReason: "toolUse" }
       )

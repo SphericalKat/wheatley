@@ -1,7 +1,5 @@
 import { DISPLAY_NAME_MAX_LENGTH } from "@wheatley-ai/protocol";
 import type {
-  ApprovalRequestedDelivery,
-  ApprovalResolvedDelivery,
   CommandSpec,
   Delivery,
   FrontendBinding,
@@ -19,14 +17,6 @@ import {
 import type * as DiscordJs from "discord.js";
 
 import {
-  approvalButtons,
-  parseApprovalCustomId,
-  promptContent,
-  promptKey,
-  PromptStore,
-  resolvedContent,
-} from "./approvals.js";
-import {
   MAX_FILES_PER_MESSAGE,
   stageInboundFiles,
   toUploadPayloads,
@@ -34,7 +24,6 @@ import {
 import type { DiscordConfig } from "./config.js";
 import { loadDiscordRuntime, NO_MENTIONS } from "./discord-runtime.js";
 import type {
-  ButtonInteraction,
   ComponentInteraction,
   DiscordChannel,
   DiscordClient,
@@ -45,12 +34,7 @@ import type {
   SendableChannel,
   SlashCommandInteraction,
 } from "./discord-runtime.js";
-import {
-  discordErrorCode,
-  errorText,
-  toDeliveryError,
-  UNKNOWN_MESSAGE_CODE,
-} from "./errors.js";
+import { errorText, toDeliveryError } from "./errors.js";
 import { DISCORD_MESSAGE_MAX_LENGTH, LiveRuns } from "./live-runs.js";
 import {
   initialView,
@@ -209,7 +193,6 @@ export class DiscordBinding implements FrontendBinding {
   readonly #fetch: typeof fetch;
   readonly #loadDiscord: () => Promise<DiscordRuntime>;
   readonly #allowed: ReadonlySet<string>;
-  readonly #prompts: PromptStore;
   readonly #pickers: PickerStore;
   readonly #delivered = new RecentIds(RECENT_DELIVERY_LIMIT);
   readonly #live: LiveRuns;
@@ -228,7 +211,6 @@ export class DiscordBinding implements FrontendBinding {
     this.#fetch = options.fetch ?? fetch;
     this.#loadDiscord = options.loadDiscord ?? loadDiscordRuntime;
     this.#allowed = new Set(config.allowedChatIds);
-    this.#prompts = new PromptStore(ctx.dataDir);
     this.#pickers = new PickerStore(ctx.dataDir);
     this.#live = new LiveRuns({
       editIntervalMs: config.editIntervalMs,
@@ -242,11 +224,10 @@ export class DiscordBinding implements FrontendBinding {
    * Loads `discord.js`, logs in, waits for the Gateway `clientReady` event, and registers the built-in commands as
    * Slash Commands: in each `commandGuildIds` guild, or globally if the list is empty.
    *
-   * Rejects if the stored Approval prompts or model pickers cannot load or the login fails. A failed command
+   * Rejects if the stored model pickers cannot load or the login fails. A failed command
    * registration only logs an error, because text commands still work.
    */
   readonly start = async (sink: FrontendSink): Promise<void> => {
-    await this.#prompts.load();
     await this.#pickers.load();
     const discord = await this.#loadDiscord();
 
@@ -515,9 +496,7 @@ export class DiscordBinding implements FrontendBinding {
       interaction.isButton() || interaction.isStringSelectMenu();
 
     const isOwnComponent =
-      isComponent &&
-      (parseApprovalCustomId(interaction.customId) !== undefined ||
-        parsePickerCustomId(interaction.customId) !== undefined);
+      isComponent && parsePickerCustomId(interaction.customId) !== undefined;
 
     const isOwn = interaction.isChatInputCommand() || isOwnComponent;
 
@@ -547,9 +526,7 @@ export class DiscordBinding implements FrontendBinding {
         connection
       );
     } else if (interaction.isButton()) {
-      await (parseApprovalCustomId(interaction.customId) === undefined
-        ? this.#onModelPicker(interaction, [], channel.id, connection)
-        : this.#onApprovalButton(interaction, channel.id, connection));
+      await this.#onModelPicker(interaction, [], channel.id, connection);
     }
   }
 
@@ -611,56 +588,6 @@ export class DiscordBinding implements FrontendBinding {
     await this.#pickers.delete(state.token);
   }
 
-  async #onApprovalButton(
-    interaction: ButtonInteraction,
-    chatId: string,
-    { discord, sink }: Connection
-  ): Promise<void> {
-    const press = parseApprovalCustomId(interaction.customId);
-
-    if (press === undefined) {
-      return;
-    }
-
-    const prompt = this.#prompts.lookup(press.key);
-
-    if (prompt === undefined) {
-      await interaction.reply({
-        content: "This Approval is no longer available.",
-        flags: discord.MessageFlags.Ephemeral,
-      });
-
-      return;
-    }
-
-    await interaction.deferUpdate();
-    const resolvedBy = displayName(interaction.user.displayName);
-
-    const won = await sink.decide({
-      approvalId: prompt.approvalId,
-      chatId,
-      resolution: { decision: press.decision, resolvedBy },
-    });
-
-    if (!won) {
-      await interaction.followUp({
-        content: "This Approval already ended.",
-        flags: discord.MessageFlags.Ephemeral,
-      });
-
-      return;
-    }
-
-    await interaction.editReply({
-      components: [approvalButtons(discord, press.key, true)],
-      content: resolvedContent(
-        prompt.record?.content ?? interaction.message.content,
-        press.decision,
-        resolvedBy
-      ),
-    });
-  }
-
   #requireConnection(): Connection {
     if (this.#connection === undefined) {
       throw new DeliveryError("The Discord binding is not connected", {
@@ -698,16 +625,6 @@ export class DiscordBinding implements FrontendBinding {
         await (picker !== undefined && picker.models.length > 0
           ? this.#deliverModelPicker(delivery, picker)
           : this.#deliverMessage(delivery));
-        break;
-      }
-
-      case "approval_requested": {
-        await this.#deliverApprovalRequest(delivery);
-        break;
-      }
-
-      case "approval_resolved": {
-        await this.#deliverApprovalResolved(delivery);
         break;
       }
 
@@ -778,72 +695,5 @@ export class DiscordBinding implements FrontendBinding {
 
     await channel.send(pickerMessage(discord, state, initialView(state)));
     await this.#pickers.put(state);
-  }
-
-  async #deliverApprovalRequest(
-    delivery: ApprovalRequestedDelivery
-  ): Promise<void> {
-    const { discord } = this.#requireConnection();
-    const channel = await this.#resolveChannel(delivery.chatId);
-
-    if (this.#prompts.get(delivery.approvalId) !== undefined) {
-      return;
-    }
-
-    const key = promptKey(delivery.approvalId);
-    const content = promptContent(delivery);
-
-    const message = await channel.send({
-      allowedMentions: NO_MENTIONS,
-      components: [approvalButtons(discord, key, false)],
-      content,
-    });
-
-    await this.#prompts.put({
-      approvalId: delivery.approvalId,
-      channelId: channel.id,
-      content,
-      key,
-      messageId: message.id,
-    });
-  }
-
-  async #deliverApprovalResolved(
-    delivery: ApprovalResolvedDelivery
-  ): Promise<void> {
-    const { discord } = this.#requireConnection();
-    const record = this.#prompts.get(delivery.approvalId);
-
-    if (record === undefined) {
-      this.#ctx.log.warn(
-        "No Discord prompt is stored for a resolved Approval",
-        {
-          approvalId: delivery.approvalId,
-          chatId: delivery.chatId,
-        }
-      );
-
-      return;
-    }
-
-    const channel = await this.#resolveChannel(record.channelId);
-
-    try {
-      await channel.messages.edit(record.messageId, {
-        components: [approvalButtons(discord, record.key, true)],
-        content: resolvedContent(
-          record.content,
-          delivery.decision,
-          delivery.resolvedBy,
-          delivery.reason
-        ),
-      });
-    } catch (error) {
-      if (discordErrorCode(error) !== UNKNOWN_MESSAGE_CODE) {
-        throw error;
-      }
-    }
-
-    await this.#prompts.delete(delivery.approvalId);
   }
 }

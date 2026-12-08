@@ -1,7 +1,6 @@
-// A Frontend whose platform transport is in memory: the test plays the Sender through `send`, `command`, and `decide`,
+// A Frontend whose platform transport is in memory: the test plays the Sender through `send` and `command`,
 // and reads what the Agent delivered to each Chat.
 import type {
-  ApprovalResolution,
   CommandName,
   Delivery,
   Frontend,
@@ -56,14 +55,6 @@ export interface FakeFrontend {
     name: CommandName,
     args?: string
   ) => Promise<void>;
-  /** Decides an Approval from `chatId`. Resolves `true` if this decision won. */
-  readonly decide: (
-    agent: string,
-    bindingId: string,
-    chatId: string,
-    approvalId: string,
-    resolution: ApprovalResolution
-  ) => Promise<boolean>;
   /** Makes the next `deliver` calls of a binding fail, to test outbox retries and failures. */
   readonly failDeliveries: (
     agent: string,
@@ -158,8 +149,6 @@ export const createFakeFrontend = (
     command: async (agent, bindingId, chatId, name, args) => {
       await sinkOf(agent, bindingId).command({ args, chatId, name });
     },
-    decide: async (agent, bindingId, chatId, approvalId, resolution) =>
-      await sinkOf(agent, bindingId).decide({ approvalId, chatId, resolution }),
     failDeliveries: (agent, bindingId, failure) => {
       stateOf(agent, bindingId).failure = {
         kind: failure.kind,

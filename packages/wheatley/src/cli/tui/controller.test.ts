@@ -34,7 +34,7 @@ let controls: string[];
 let requests: { readonly method: string; readonly params: unknown }[];
 
 const start = async (
-  shellAction: "allow" | "ask",
+  _shellAction: "allow" | "ask" = "allow",
   tokensPerSecond?: number
 ): Promise<ChatController> => {
   if (tokensPerSecond !== undefined) {
@@ -48,11 +48,6 @@ const start = async (
       "agents:",
       "  home:",
       `    model: ${FAKE_PROVIDER}/${llm.modelId}`,
-      "    permissionPolicy:",
-      "      - tool: shell",
-      `        action: ${shellAction}`,
-      "      - tool: '*'",
-      "        action: allow",
       "",
     ].join("\n")
   );
@@ -197,9 +192,16 @@ afterEach(async () => {
 
 it("shows the model, the reply as rendered Markdown once, the Tool row, and the turn footer", async () => {
   llm.faux.setResponses([
-    fauxAssistantMessage([fauxToolCall("shell", { command: "echo hi" })], {
-      stopReason: "toolUse",
-    }),
+    fauxAssistantMessage(
+      [
+        fauxToolCall("execute_code", {
+          code: 'return await shell({ command: "echo hi" });',
+        }),
+      ],
+      {
+        stopReason: "toolUse",
+      }
+    ),
     fauxAssistantMessage("**Done.** The shell said hi."),
   ]);
   const controller = await start("allow");
@@ -214,7 +216,7 @@ it("shows the model, the reply as rendered Markdown once, the Tool row, and the 
 
   expect(shown(view.entries)).toStrictEqual([
     "user: run echo",
-    "tool: shell ok",
+    "tool: execute_code ok",
     "reply: Done. The shell said hi.",
     "turn: 1 tools",
   ]);
@@ -252,38 +254,6 @@ it("runs a !command in a local shell without the Agent", async () => {
     "shell: from the shell",
   ]);
   expect(llm.faux.state.callCount).toBe(0);
-});
-
-it("shows an open Approval, rings the bell, and resumes the Run after the decision", async () => {
-  llm.faux.setResponses([
-    fauxAssistantMessage(
-      [fauxToolCall("shell", { command: "echo approved" })],
-      { stopReason: "toolUse" }
-    ),
-    fauxAssistantMessage("Finished."),
-  ]);
-  const controller = await start("ask");
-
-  await controller.submit("needs approval");
-
-  const asking = await until(
-    controller,
-    (current) => current.approval !== undefined
-  );
-
-  expect(asking.approval?.toolName).toBe("shell");
-  expect(
-    controls.some((sequence) => sequence.includes("shell needs approval"))
-  ).toBe(true);
-
-  await controller.decide("allow_once");
-
-  const done = await until(controller, (current) =>
-    current.entries.some((entry) => entry.kind === "turn")
-  );
-
-  expect(done.approval).toBeUndefined();
-  expect(shown(done.entries)).toContain("reply: Finished.");
 });
 
 it("shows a streamed reply exactly once, even when the final text arrives before the last deltas", async () => {

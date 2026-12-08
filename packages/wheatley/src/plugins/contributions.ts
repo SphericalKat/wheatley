@@ -1,4 +1,3 @@
-import type { PermissionAction } from "@wheatley-ai/protocol";
 import type { Frontend, PluginContributions } from "@wheatley-ai/sdk";
 
 import type { ToolDescriptor } from "../contracts/extension-catalog.js";
@@ -13,9 +12,6 @@ import {
 import type { PluginTool } from "./guards.js";
 import { compileSchema } from "./schema.js";
 import type { CompiledSchema } from "./schema.js";
-
-/** Plugin Tools have no built-in default, so a call without a matching Permission Policy rule asks. */
-const PLUGIN_DEFAULT_ACTION: PermissionAction = "ask";
 
 /** One Plugin Tool, ready to run. */
 export interface LoadedTool {
@@ -46,7 +42,6 @@ const loadTool = (plugin: string, tool: PluginTool): LoadedTool => {
 
   return {
     descriptor: {
-      defaultAction: PLUGIN_DEFAULT_ACTION,
       description: tool.description,
       inputSchema: schema.jsonSchema,
       name: canonicalToolName({ kind: "plugin", plugin }, tool.name),

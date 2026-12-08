@@ -1,7 +1,6 @@
 import type {
   ExtensionStatus,
   JsonValue,
-  PermissionAction,
   ToolSource,
 } from "@wheatley-ai/protocol";
 import type {
@@ -24,7 +23,6 @@ export const toolErrorResult = (text: string): ToolResult => ({
 export interface FakeTool {
   readonly name: string;
   readonly tool: Tool;
-  readonly defaultAction?: PermissionAction;
 }
 
 const plainSchema = (tool: Tool): JsonSchema =>
@@ -57,8 +55,6 @@ export class FakeToolProvider implements ToolProvider {
 
   readonly tools = (): readonly ToolDescriptor[] =>
     [...this.#tools.values()].map((entry) => ({
-      defaultAction:
-        entry.defaultAction ?? (this.#source === "builtin" ? "allow" : "ask"),
       description: entry.tool.description,
       inputSchema: plainSchema(entry.tool),
       name: entry.name,

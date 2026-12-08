@@ -89,9 +89,9 @@ export interface SlackAppManifest {
  * Builds the Slack App manifest for a binding. The Operator pastes it at api.slack.com/apps, because Slack has no
  * bot-token API to register Slash Commands.
  *
- * The manifest declares every built-in command as a native Slash Command, the message events, the Approval button
- * interactivity, and the bot scopes. In `webhook` transport, events, commands, and interactions use `requestUrl`. In
- * `socket` transport, the URL fields are `undefined`, and `JSON.stringify` omits them.
+ * The manifest declares every built-in command as a native Slash Command, the message events, Block Kit interactivity,
+ * and the bot scopes. In `webhook` transport, events, commands, and interactions use `requestUrl`. In `socket`
+ * transport, the URL fields are `undefined`, and `JSON.stringify` omits them.
  */
 export const createSlackAppManifest = (
   options: SlackManifestOptions

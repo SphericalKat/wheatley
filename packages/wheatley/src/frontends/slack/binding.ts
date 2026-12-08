@@ -26,8 +26,6 @@ import {
   parseSlashCommand,
 } from "./inbound.js";
 import type {
-  SlackApprovalAction,
-  SlackInteraction,
   SlackMessage,
   SlackModelSelection,
   SlackSlashCommand,
@@ -129,12 +127,11 @@ const nameOf = async (
 /**
  * One running Slack Frontend Binding (ADR 0007, ADR 0012).
  *
- * Inbound: Socket Mode envelopes or signed Events API requests become `sink.send`, `sink.command`, and `sink.decide`
- * calls for allowed Chats. The binding acknowledges each envelope or request before it processes it, so Slack does not
- * retry while attachments download. `stop` waits for inbound work in progress.
+ * Inbound: Socket Mode envelopes or signed Events API requests become `sink.send` and `sink.command` calls for allowed
+ * Chats. The binding acknowledges each envelope or request before it processes it, so Slack does not retry while
+ * attachments download. `stop` waits for inbound work in progress.
  *
- * Outbound: `deliver` posts Markdown chunks, uploads attachments, posts Block Kit model pickers, and posts and updates
- * Block Kit Approval prompts.
+ * Outbound: `deliver` posts Markdown chunks, uploads attachments, and posts Block Kit model pickers.
  */
 export class SlackBinding implements FrontendBinding {
   readonly #config: SlackBindingConfig;
@@ -569,7 +566,7 @@ export class SlackBinding implements FrontendBinding {
   };
 
   readonly #handleAction = async (
-    interaction: SlackInteraction | undefined
+    interaction: SlackModelSelection | undefined
   ): Promise<void> => {
     const connection = this.#connection;
 
@@ -577,9 +574,7 @@ export class SlackBinding implements FrontendBinding {
       return;
     }
 
-    await (interaction.kind === "approval"
-      ? this.#handleApproval(connection, interaction)
-      : this.#handleModelSelection(connection, interaction));
+    await this.#handleModelSelection(connection, interaction);
   };
 
   /** Runs `/model <provider>/<id>` in the Chat of the picker, then replaces the picker with the selected model. */
@@ -616,37 +611,6 @@ export class SlackBinding implements FrontendBinding {
       text: modelSelectedText(selection.model),
       ts: selection.messageTs,
     });
-  };
-
-  readonly #handleApproval = async (
-    connection: Connection,
-    action: SlackApprovalAction
-  ): Promise<void> => {
-    const chatId =
-      connection.store.approval(action.approvalId)?.chatId ??
-      toChatId(action.channel, action.threadTs);
-
-    if (!this.#allowed(chatId)) {
-      return;
-    }
-
-    const resolvedBy = await this.#displayName(
-      connection,
-      action.user,
-      action.userName
-    );
-
-    const won = await connection.sink.decide({
-      approvalId: action.approvalId,
-      chatId,
-      resolution: { decision: action.decision, resolvedBy },
-    });
-
-    if (!won) {
-      this.#ctx.log.debug("A Slack Approval decision came too late", {
-        approvalId: action.approvalId,
-      });
-    }
   };
 
   /** Looks up and caches the display name of a Slack user. Falls back to `fallback` or the user ID. */

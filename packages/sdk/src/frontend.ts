@@ -24,25 +24,6 @@ export type Attachment =
       readonly sizeBytes: number;
     };
 
-/** A Sender's decision on an Approval (ADR 0011). */
-export type ApprovalDecision =
-  | "allow_once"
-  | "allow_conversation"
-  | "allow_always"
-  | "deny";
-
-/** How an Approval ended: a decision, the timeout, or `/stop`. */
-export type ApprovalOutcome = ApprovalDecision | "timeout" | "cancelled";
-
-/** A decision on an Approval, from a Chat or from the Operator. */
-export interface ApprovalResolution {
-  readonly decision: ApprovalDecision;
-  /** Display name of whoever decided, for attribution only. */
-  readonly resolvedBy?: string;
-  /** Optional reason for `deny`. Wheatley shows it to the model. */
-  readonly reason?: string;
-}
-
 /** Where an outbound `message` comes from. */
 export type MessageSource = "reply" | "command" | "trigger";
 
@@ -86,37 +67,8 @@ export interface MessageDelivery {
   readonly modelPicker?: ModelPicker;
 }
 
-/** A tool call that waits for an Approval in this Chat. */
-export interface ApprovalRequestedDelivery {
-  readonly kind: "approval_requested";
-  readonly messageId: string;
-  readonly chatId: string;
-  readonly approvalId: string;
-  /** The canonical Tool name, for example `shell`, `notes:add`, or `mcp:github:create_issue`. */
-  readonly toolName: string;
-  /** Formatted Tool input, at most 500 characters, with secret values redacted. */
-  readonly inputPreview: string;
-  /** ISO 8601 timestamp, or `null` if the Approval never times out. */
-  readonly expiresAt: string | null;
-  readonly runId: string;
-}
-
-/** An Approval ended. Adapters edit or disable the prompt that they showed for `approval_requested`. */
-export interface ApprovalResolvedDelivery {
-  readonly kind: "approval_resolved";
-  readonly messageId: string;
-  readonly chatId: string;
-  readonly approvalId: string;
-  readonly decision: ApprovalOutcome;
-  readonly resolvedBy?: string;
-  readonly reason?: string;
-}
-
 /** Durable outbound work for a Frontend Binding, delivered at least once through the Agent outbox (ADR 0007). */
-export type Delivery =
-  | MessageDelivery
-  | ApprovalRequestedDelivery
-  | ApprovalResolvedDelivery;
+export type Delivery = MessageDelivery;
 
 /** The kinds of `Delivery`. */
 export type DeliveryKind = Delivery["kind"];
@@ -180,14 +132,6 @@ export interface InboundCommand {
   readonly senderDisplayName?: string;
 }
 
-/** A Sender's decision on an Approval, from a Chat. */
-export interface InboundDecision {
-  /** The Chat where the Sender decided. */
-  readonly chatId: string;
-  readonly approvalId: string;
-  readonly resolution: ApprovalResolution;
-}
-
 /** Inbound side of a Frontend Binding, provided by the Agent. */
 export interface FrontendSink {
   /** The built-in command specs, for native command menus. */
@@ -200,12 +144,6 @@ export interface FrontendSink {
   readonly send: (message: InboundMessage) => Promise<void>;
   /** Hands a built-in command to the Agent. Resolves once the Agent accepts it. */
   readonly command: (command: InboundCommand) => Promise<void>;
-  /**
-   * Submits a decision on an Approval from a Chat of this binding. Resolves `true` if this decision won, or `false` if
-   * the Approval already ended, does not exist, or belongs to another Chat (ADR 0002: only a Sender in the originating
-   * Chat can decide). The first decision from any surface wins (ADR 0005).
-   */
-  readonly decide: (decision: InboundDecision) => Promise<boolean>;
 }
 
 /** An HTTP request that the Webhook Ingress forwards to a Frontend route. */

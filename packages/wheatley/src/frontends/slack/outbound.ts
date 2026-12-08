@@ -1,19 +1,6 @@
-import type {
-  ApprovalRequestedDelivery,
-  ApprovalResolvedDelivery,
-  Delivery,
-  MessageDelivery,
-} from "@wheatley-ai/sdk";
+import type { Delivery, MessageDelivery } from "@wheatley-ai/sdk";
 import { chunkMarkdown } from "@wheatley-ai/sdk";
 
-import type { SlackBlocks } from "./approval-blocks.js";
-import {
-  approvalOutcomeText,
-  approvalRequestBlocks,
-  approvalRequestText,
-  approvalResolvedBlocks,
-  approvalResolvedText,
-} from "./approval-blocks.js";
 import { assertAttachmentSizes, uploadAttachment } from "./attachments.js";
 import { dropOldest } from "./bounded.js";
 import { parseChatId } from "./chat-id.js";
@@ -22,7 +9,7 @@ import type { LiveProgress } from "./live-progress.js";
 import { MAX_MARKDOWN_LENGTH } from "./live-progress.js";
 import { MODEL_PICKER_TEXT, modelPickerBlocks } from "./model-picker-blocks.js";
 import { postToChat } from "./slack-client.js";
-import type { SlackWebClient } from "./slack-client.js";
+import type { SlackBlocks, SlackWebClient } from "./slack-client.js";
 import type { SlackStateStore } from "./state-store.js";
 
 /** The number of delivered outbox IDs that the binding remembers to drop duplicate deliveries. */
@@ -82,83 +69,6 @@ const postBlocks = async (
   });
 };
 
-/** Posts the Block Kit prompt once per `approvalId`, and stores its message for the update on resolve. */
-const deliverApprovalRequested = async (
-  deps: OutboundDeps,
-  delivery: ApprovalRequestedDelivery
-): Promise<void> => {
-  if (deps.store.approval(delivery.approvalId) !== undefined) {
-    return;
-  }
-
-  const target = parseChatId(delivery.chatId);
-
-  const ts = await postToChat(deps.web, target, {
-    blocks: approvalRequestBlocks(delivery),
-    text: approvalRequestText(delivery),
-  });
-
-  if (ts === undefined) {
-    throw new Error("Slack chat.postMessage returned no message ts");
-  }
-
-  await deps.store.putApproval(delivery.approvalId, {
-    channel: target.channel,
-    chatId: delivery.chatId,
-    inputPreview: delivery.inputPreview,
-    resolved: false,
-    toolName: delivery.toolName,
-    ts,
-  });
-};
-
-/**
- * Replaces the prompt with the outcome and removes its buttons. If the binding has no record of the prompt, it posts
- * the outcome as a new message. A repeated delivery after success does nothing.
- */
-const deliverApprovalResolved = async (
-  deps: OutboundDeps,
-  delivery: ApprovalResolvedDelivery
-): Promise<void> => {
-  const record = deps.store.approval(delivery.approvalId);
-
-  if (record?.resolved === true) {
-    return;
-  }
-
-  if (record !== undefined) {
-    await deps.web.chat.update({
-      blocks: approvalResolvedBlocks(record, delivery),
-      channel: record.channel,
-      text: approvalResolvedText(record, delivery),
-      ts: record.ts,
-    });
-    await deps.store.putApproval(delivery.approvalId, {
-      ...record,
-      resolved: true,
-    });
-
-    return;
-  }
-
-  const target = parseChatId(delivery.chatId);
-
-  const ts = await postToChat(deps.web, target, {
-    text: approvalOutcomeText(delivery),
-  });
-
-  if (ts !== undefined) {
-    await deps.store.putApproval(delivery.approvalId, {
-      channel: target.channel,
-      chatId: delivery.chatId,
-      inputPreview: "",
-      resolved: true,
-      toolName: "",
-      ts,
-    });
-  }
-};
-
 /** Delivers durable outbound work to Slack. Keeps the per-message progress that makes retries safe. */
 export class SlackOutbound {
   readonly #deps: OutboundDeps;
@@ -177,16 +87,6 @@ export class SlackOutbound {
     switch (delivery.kind) {
       case "message": {
         await this.#deliverMessage(delivery);
-        break;
-      }
-
-      case "approval_requested": {
-        await deliverApprovalRequested(this.#deps, delivery);
-        break;
-      }
-
-      case "approval_resolved": {
-        await deliverApprovalResolved(this.#deps, delivery);
         break;
       }
 

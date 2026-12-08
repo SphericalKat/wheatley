@@ -23,12 +23,8 @@ const DOCKER_BUILD_TIMEOUT_MS = 20 * 60_000;
 const DOCKER_RUN_TIMEOUT_MS = 2 * 60_000;
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..", "..", "..");
 
-/** The `approvals` tables. Dropping them and their ledger row gives the schema of a release before the approvals module. */
-const APPROVALS_TABLES = [
-  "approvals_waiters",
-  "approvals_grants",
-  "approvals_requests",
-] as const;
+/** The `outbox` tables. Dropping them and their ledger row gives the schema of a release before the outbox module. */
+const OUTBOX_TABLES = ["outbox_entries"] as const;
 
 let harness: Harness;
 
@@ -101,14 +97,14 @@ const ledgerNamespaces = (file: string): string[] =>
     true
   );
 
-/** Turns the stopped Agent's `agent.sqlite` into the schema of an older release that has no approvals module. */
-const downgradeToReleaseWithoutApprovals = (): void => {
+/** Turns the stopped Agent's `agent.sqlite` into the schema of an older release that has no outbox module. */
+const downgradeToReleaseWithoutOutbox = (): void => {
   withDatabase(agentDatabase(), (db) => {
-    for (const table of APPROVALS_TABLES) {
+    for (const table of OUTBOX_TABLES) {
       db.exec(`DROP TABLE ${table}`);
     }
 
-    db.prepare(`DELETE FROM ${LEDGER} WHERE namespace = ?`).run("approvals");
+    db.prepare(`DELETE FROM ${LEDGER} WHERE namespace = ?`).run("outbox");
   });
 };
 
@@ -170,10 +166,10 @@ it("backs up agent.sqlite before a migration and restores it with wheatley resto
   await createTrigger(first, "before-upgrade");
   await first.close();
 
-  // Simulate an upgrade from a release without the approvals module.
+  // Simulate an upgrade from a release without the outbox module.
   await harness.stop();
-  downgradeToReleaseWithoutApprovals();
-  expect(tableNames(agentDatabase())).not.toContain("approvals_requests");
+  downgradeToReleaseWithoutOutbox();
+  expect(tableNames(agentDatabase())).not.toContain("outbox_entries");
   await harness.restart();
 
   const upgraded = await agentState();
@@ -188,8 +184,8 @@ it("backs up agent.sqlite before a migration and restores it with wheatley resto
   const preMigrationPath = path.join(backupsDir(), preMigration ?? "");
 
   // The backup holds the schema and data from before the migration. The live database is migrated.
-  expect(tableNames(preMigrationPath)).not.toContain("approvals_requests");
-  expect(ledgerNamespaces(preMigrationPath)).not.toContain("approvals");
+  expect(tableNames(preMigrationPath)).not.toContain("outbox_entries");
+  expect(ledgerNamespaces(preMigrationPath)).not.toContain("outbox");
   expect(
     withDatabase(
       preMigrationPath,
@@ -245,14 +241,14 @@ it("backs up agent.sqlite before a migration and restores it with wheatley resto
   );
 
   // The restored file has the old schema again. The next start migrates it and takes a new pre-migration backup.
-  expect(tableNames(agentDatabase())).not.toContain("approvals_requests");
+  expect(tableNames(agentDatabase())).not.toContain("outbox_entries");
   await harness.restart();
 
   const remigrated = await agentState();
 
   expect(remigrated.state).toBe("running");
   expect(await triggerNames()).toEqual(["before-upgrade"]);
-  expect(tableNames(agentDatabase())).toContain("approvals_requests");
+  expect(tableNames(agentDatabase())).toContain("outbox_entries");
 
   const afterRestore = await backupFiles();
 
@@ -279,9 +275,9 @@ it("marks the Agent degraded and names the pre-migration backup to restore if a 
   await session.close();
   await harness.stop();
 
-  // The approvals migration is pending, but one of its tables exists, so `CREATE TABLE` fails.
+  // The outbox migration is pending, but its table exists, so `CREATE TABLE` fails.
   withDatabase(agentDatabase(), (db) => {
-    db.prepare(`DELETE FROM ${LEDGER} WHERE namespace = ?`).run("approvals");
+    db.prepare(`DELETE FROM ${LEDGER} WHERE namespace = ?`).run("outbox");
   });
 
   await harness.restart();
@@ -299,7 +295,7 @@ it("marks the Agent degraded and names the pre-migration backup to restore if a 
   );
 
   // The degraded Agent did not run the migration, and its data is still on disk.
-  expect(ledgerNamespaces(agentDatabase())).not.toContain("approvals");
+  expect(ledgerNamespaces(agentDatabase())).not.toContain("outbox");
   expect(
     withDatabase(
       agentDatabase(),

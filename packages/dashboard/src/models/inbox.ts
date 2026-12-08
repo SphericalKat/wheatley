@@ -1,49 +1,31 @@
 import { RpcError, RpcErrorCode } from "@wheatley-ai/protocol";
-import type {
-  ApprovalDecision,
-  ApprovalResolution,
-  ChatKey,
-  FailedDelivery,
-  PendingApproval,
-} from "@wheatley-ai/protocol";
+import type { FailedDelivery } from "@wheatley-ai/protocol";
 
 import type { RpcClient } from "../rpc/client.js";
 import { createStore, errorMessage, withEntry, withMember } from "../store.js";
 import type { Store } from "../store.js";
 import { disposeAll, loadOnReady } from "./lifecycle.js";
 
-/** The Inbox: pending Approvals and failed deliveries of every Agent. */
+/** The Inbox: failed deliveries of every Agent. */
 export interface InboxState {
   readonly loading: boolean;
   /** The last load error, or `null`. */
   readonly error: string | null;
-  /** Pending Approvals, oldest first. */
-  readonly approvals: readonly PendingApproval[];
   /** Failed deliveries, newest failure first. */
   readonly deliveries: readonly FailedDelivery[];
-  /** Keys of items with a request in flight. See `approvalKey` and `deliveryKey`. */
+  /** Keys of items with a request in flight. See `deliveryKey`. */
   readonly busy: ReadonlySet<string>;
   /** The last failed request of each item that is still in the Inbox, by key. */
   readonly itemErrors: ReadonlyMap<string, string>;
-  /** A message about an item that left the Inbox without the Operator's action, for example a lost decision. */
+  /** A message about an item that left the Inbox without the Operator's action. */
   readonly notice: string | null;
 }
 
-/** The Inbox model. It follows `approval.*` and `delivery.*` events and reloads after each reconnect. */
+/** The Inbox model. It follows `delivery.*` events and reloads after each reconnect. */
 export interface Inbox {
   readonly state: Store<InboxState>;
-  /** Loads both lists again. */
+  /** Loads the list again. */
   readonly refresh: () => Promise<void>;
-  /**
-   * Sends the Operator's decision on an Approval. The first decision of any client wins (ADR 0005): if another client
-   * or a timeout won, the Approval leaves the Inbox and `notice` says so. If the request fails, the Approval stays and
-   * its item error holds the reason. Never rejects.
-   */
-  readonly decide: (
-    approval: PendingApproval,
-    decision: ApprovalDecision,
-    reason?: string
-  ) => Promise<void>;
   /**
    * Puts a failed delivery back into the outbox. If the delivery no longer exists, it leaves the Inbox and `notice`
    * says so. If the request fails otherwise, the item error holds the reason. Never rejects.
@@ -55,36 +37,11 @@ export interface Inbox {
   readonly dispose: () => void;
 }
 
-/** The name that the Inbox records as `resolvedBy` on Operator decisions. */
-export const OPERATOR_DISPLAY_NAME = "Operator (dashboard)";
-
-/** The key of an Approval in `busy` and `itemErrors`. */
-export const approvalKey = (approval: {
-  readonly agent: string;
-  readonly approvalId: string;
-}): string => `approval:${approval.agent}:${approval.approvalId}`;
-
 /** The key of a failed delivery in `busy` and `itemErrors`. */
 export const deliveryKey = (delivery: {
   readonly agent: string;
   readonly deliveryId: string;
 }): string => `delivery:${delivery.agent}:${delivery.deliveryId}`;
-
-/** Returns the pending Approvals of the Runs in `chat` of `agent`, oldest first. */
-export const chatApprovals = (
-  state: InboxState,
-  agent: string,
-  chat: ChatKey
-): readonly PendingApproval[] =>
-  state.approvals.filter(
-    (approval) =>
-      approval.agent === agent &&
-      approval.chat?.bindingId === chat.bindingId &&
-      approval.chat.chatId === chat.chatId
-  );
-
-const byCreatedAt = (left: PendingApproval, right: PendingApproval): number =>
-  left.createdAt.localeCompare(right.createdAt);
 
 const byFailedAtDescending = (
   left: FailedDelivery,
@@ -95,13 +52,10 @@ const isNotFound = (cause: unknown): boolean =>
   cause instanceof RpcError && cause.code === RpcErrorCode.NotFound;
 
 /**
- * The changes made to the lists while one refresh was in flight. A `null` value removes the item. The refresh replays
- * them on top of the loaded lists, because the server read them before the changes.
+ * The changes made to the list while one refresh was in flight. A `null` value removes the item. The refresh replays
+ * them on top of the loaded list, because the server read it before the changes.
  */
-interface RefreshJournal {
-  readonly approvals: Map<string, PendingApproval | null>;
-  readonly deliveries: Map<string, FailedDelivery | null>;
-}
+type RefreshJournal = Map<string, FailedDelivery | null>;
 
 const upsertSorted = <T>(
   items: readonly T[],
@@ -137,7 +91,6 @@ const applyJournal = <T>(
 /** Creates the Inbox model and loads it once the client is ready. */
 export const createInbox = (client: RpcClient): Inbox => {
   const state = createStore<InboxState>({
-    approvals: [],
     busy: new Set(),
     deliveries: [],
     error: null,
@@ -148,38 +101,9 @@ export const createInbox = (client: RpcClient): Inbox => {
 
   const journals = new Set<RefreshJournal>();
 
-  const upsertApproval = (approval: PendingApproval): void => {
-    for (const journal of journals) {
-      journal.approvals.set(approvalKey(approval), approval);
-    }
-
-    state.update((current) => ({
-      ...current,
-      approvals: upsertSorted(
-        current.approvals,
-        approval,
-        (entry) => approvalKey(entry) === approvalKey(approval),
-        byCreatedAt
-      ),
-    }));
-  };
-
-  const removeApproval = (agent: string, approvalId: string): void => {
-    for (const journal of journals) {
-      journal.approvals.set(approvalKey({ agent, approvalId }), null);
-    }
-
-    state.update((current) => ({
-      ...current,
-      approvals: current.approvals.filter(
-        (entry) => entry.agent !== agent || entry.approvalId !== approvalId
-      ),
-    }));
-  };
-
   const upsertDelivery = (delivery: FailedDelivery): void => {
     for (const journal of journals) {
-      journal.deliveries.set(deliveryKey(delivery), delivery);
+      journal.set(deliveryKey(delivery), delivery);
     }
 
     state.update((current) => ({
@@ -195,7 +119,7 @@ export const createInbox = (client: RpcClient): Inbox => {
 
   const removeDelivery = (agent: string, deliveryId: string): void => {
     for (const journal of journals) {
-      journal.deliveries.set(deliveryKey({ agent, deliveryId }), null);
+      journal.set(deliveryKey({ agent, deliveryId }), null);
     }
 
     state.update((current) => ({
@@ -217,30 +141,18 @@ export const createInbox = (client: RpcClient): Inbox => {
   const refresh = async (): Promise<void> => {
     state.update((current) => ({ ...current, loading: true }));
 
-    const journal: RefreshJournal = {
-      approvals: new Map(),
-      deliveries: new Map(),
-    };
+    const journal: RefreshJournal = new Map();
 
     journals.add(journal);
 
     try {
-      const [{ approvals }, { deliveries }] = await Promise.all([
-        client.call("approvals.list", {}),
-        client.call("deliveries.listFailed", {}),
-      ]);
+      const { deliveries } = await client.call("deliveries.listFailed", {});
 
       state.update((current) => ({
         ...current,
-        approvals: applyJournal(
-          approvals,
-          journal.approvals,
-          approvalKey,
-          byCreatedAt
-        ),
         deliveries: applyJournal(
           deliveries,
-          journal.deliveries,
+          journal,
           deliveryKey,
           byFailedAtDescending
         ),
@@ -283,12 +195,6 @@ export const createInbox = (client: RpcClient): Inbox => {
     loadOnReady(client, () => {
       void refresh();
     }),
-    client.on("approval.requested", ({ approval }) => {
-      upsertApproval(approval);
-    }),
-    client.on("approval.resolved", ({ agent, approvalId }) => {
-      removeApproval(agent, approvalId);
-    }),
     client.on("delivery.failed", ({ delivery }) => {
       upsertDelivery(delivery);
     }),
@@ -298,30 +204,6 @@ export const createInbox = (client: RpcClient): Inbox => {
   ]);
 
   return {
-    decide: async (approval, decision, reason) => {
-      await runItem(approvalKey(approval), async () => {
-        const resolution: ApprovalResolution = {
-          decision,
-          resolvedBy: OPERATOR_DISPLAY_NAME,
-        };
-
-        if (reason !== undefined && reason !== "") {
-          resolution.reason = reason;
-        }
-
-        const { accepted } = await client.call("approvals.decide", {
-          agent: approval.agent,
-          approvalId: approval.approvalId,
-          resolution,
-        });
-
-        removeApproval(approval.agent, approval.approvalId);
-
-        return accepted
-          ? null
-          : "Another client decided first, or the Approval ended.";
-      });
-    },
     dismiss: async (delivery) => {
       await runItem(deliveryKey(delivery), async () => {
         const { dismissed } = await client.call("deliveries.dismiss", {

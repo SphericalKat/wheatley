@@ -12,13 +12,7 @@ import type { DaemonClient } from "./client.js";
 import type { CliIo } from "./io.js";
 import { runOnboard } from "./onboard/run.js";
 import type { TerminalStreams } from "./onboard/run.js";
-import {
-  approvalQuestion,
-  checkAgentReady,
-  chooseAgent,
-  connect,
-  decideApproval,
-} from "./session.js";
+import { checkAgentReady, chooseAgent, connect } from "./session.js";
 import type { ClientFlags } from "./session.js";
 import { runInteractiveChat } from "./tui/run.js";
 
@@ -44,31 +38,17 @@ const renderPlain = (io: CliIo, agent: string, event: RpcEvent): void => {
     io.stdout(
       `  [${event.payload.toolName} failed] ${event.payload.outputPreview}\n`
     );
-  } else if (event.name === "approval.requested") {
-    io.stdout(approvalQuestion(event.payload.approval));
   } else if (runError !== undefined) {
     io.stderr(`The Run failed: ${runError}\n`);
   }
 };
 
 const handleLine = async (
-  io: CliIo,
   client: DaemonClient,
   agent: string,
   state: ChatState,
   line: string
 ): Promise<void> => {
-  const [approval] = state.approvals;
-
-  if (approval !== undefined) {
-    // Events that arrive during the request can already remove this Approval and queue the next one.
-    if (await decideApproval(io, client, agent, approval, line)) {
-      state.removeApproval(approval.approvalId);
-    }
-
-    return;
-  }
-
   const command = parseCommandText(line);
 
   if (command === undefined) {
@@ -232,7 +212,7 @@ export const runChat = async (
     });
     await client.request("events.subscribe", {
       agents: [agent],
-      topics: ["chat", "run", "approval"],
+      topics: ["chat", "run"],
     });
     io.stdout(
       `Chat with ${agent}. Commands: ${BUILTIN_COMMANDS.map((command) => `/${command.name}`).join(" ")} /exit\n`
@@ -249,7 +229,7 @@ export const runChat = async (
 
       if (line !== "") {
         // oxlint-disable-next-line no-await-in-loop -- Each line is handled before the next one is read.
-        await handleLine(io, client, agent, state, line);
+        await handleLine(client, agent, state, line);
       }
     }
 

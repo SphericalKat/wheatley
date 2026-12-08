@@ -5,7 +5,6 @@ import type {
   ConfigIssue,
   DeploymentConfig,
   JsonValue,
-  PermissionRule,
 } from "@wheatley-ai/protocol";
 import { isJsonValue } from "@wheatley-ai/protocol";
 import { Document, parseDocument } from "yaml";
@@ -110,11 +109,6 @@ const validateConfigText = async (
   return parsed.ok ? [] : parsed.issues;
 };
 
-const sameRule = (
-  left: PermissionRule | undefined,
-  right: PermissionRule
-): boolean => left?.tool === right.tool && left.action === right.action;
-
 /**
  * The `ConfigStore` over `config.yaml` (ADR 0004). It reads the file on every `read`, so hand edits are visible. Writes
  * patch the YAML document, so comments and key order stay, and replace the file atomically, one write at a time.
@@ -196,41 +190,6 @@ export class FileConfigStore implements ConfigStore {
         "raw" in input ? input.raw : patchedText(current, input.config);
 
       return await this.#write(raw);
-    });
-
-  readonly prependPermissionRule = async (
-    agent: string,
-    rule: PermissionRule
-  ): Promise<ConfigSnapshot> =>
-    await this.#queue.run(async () => {
-      const current = await this.#readRaw();
-      const parsed = parseConfigText(current);
-
-      if (!parsed.ok) {
-        throw invalidConfig(parsed.issues, this.#file);
-      }
-
-      const agentConfig = parsed.config.agents[agent];
-
-      if (agentConfig === undefined) {
-        throw new SeamError("agent_not_found", `Unknown Agent: ${agent}`);
-      }
-
-      const policy = agentConfig.permissionPolicy ?? [];
-
-      if (sameRule(policy[0], rule)) {
-        return this.#snapshot(current, parsed.config);
-      }
-
-      const next: DeploymentConfig = {
-        ...parsed.config,
-        agents: {
-          ...parsed.config.agents,
-          [agent]: { ...agentConfig, permissionPolicy: [rule, ...policy] },
-        },
-      };
-
-      return await this.#write(patchedText(current, next));
     });
 
   readonly #write = async (raw: string): Promise<ConfigSnapshot> => {

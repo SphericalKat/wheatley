@@ -6,7 +6,6 @@ import {
 } from "@wheatley-ai/protocol";
 import type {
   ConversationMode,
-  PermissionAction,
   Trigger,
   TriggerInput,
   TriggerSchedule,
@@ -31,15 +30,8 @@ import {
   Panel,
   StateBadge,
 } from "./ui.js";
-import type { BadgeColor } from "./ui.js";
 
 type ScheduleKind = TriggerSchedule["kind"];
-
-const ACTION_COLORS: Record<PermissionAction, BadgeColor> = {
-  allow: "green",
-  ask: "amber",
-  deny: "red",
-};
 
 const SCHEDULE_KINDS: readonly ScheduleKind[] = ["cron", "once", "webhook"];
 
@@ -607,9 +599,7 @@ const ExtensionsPanel = ({ agent }: { readonly agent: string }) => {
             </ul>
           </div>
           <div>
-            <h3 className="mb-1 text-sm font-semibold">
-              Tools and Permission Policy
-            </h3>
+            <h3 className="mb-1 text-sm font-semibold">Tools</h3>
             <ul className="space-y-1 text-sm">
               {data.tools.map((tool) => (
                 <li
@@ -617,9 +607,6 @@ const ExtensionsPanel = ({ agent }: { readonly agent: string }) => {
                   key={tool.name}
                 >
                   <span className="font-mono">{tool.name}</span>
-                  <Badge color={ACTION_COLORS[tool.action]}>
-                    {tool.action}
-                  </Badge>
                   <span className="text-zinc-500">{tool.source}</span>
                 </li>
               ))}

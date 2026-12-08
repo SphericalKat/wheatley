@@ -442,18 +442,6 @@ it("keeps attachment bytes, model pickers, and Approval deliveries intact across
       text: "models",
     },
   });
-  await stopped.api.enqueue({
-    bindingId: "tg",
-    chatId: "1",
-    delivery: {
-      approvalId: "approval-1",
-      expiresAt: null,
-      inputPreview: "rm -rf /tmp/x",
-      kind: "approval_requested",
-      runId: "run-1",
-      toolName: "shell",
-    },
-  });
   await stopped.stop?.();
 
   await startModule();
@@ -465,6 +453,5 @@ it("keeps attachment bytes, model pickers, and Approval deliveries intact across
       text: "see file",
     },
     { kind: "message", modelPicker, text: "models" },
-    { approvalId: "approval-1", expiresAt: null, kind: "approval_requested" },
   ]);
 });

@@ -425,7 +425,6 @@ export class McpServerConnection {
       return {
         definition: tool,
         descriptor: {
-          defaultAction: "ask",
           description: tool.description ?? tool.title ?? "",
           inputSchema,
           name,

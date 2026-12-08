@@ -17,14 +17,8 @@ export const MAX_DELIVERY_ATTEMPTS = 10;
 
 const PREVIEW_LENGTH = 500;
 
-const previewOf = (delivery: Delivery): string => {
-  const text =
-    delivery.kind === "message"
-      ? delivery.text
-      : `${delivery.kind} ${delivery.approvalId}`;
-
-  return text.slice(0, PREVIEW_LENGTH);
-};
+const previewOf = (delivery: Delivery): string =>
+  delivery.text.slice(0, PREVIEW_LENGTH);
 
 const errorText = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause);

@@ -286,12 +286,6 @@ export const createFrontendHost = (
         );
       },
       commands: BUILTIN_COMMANDS,
-      decide: async (decision) =>
-        await host.approvals.decide(decision.approvalId, decision.resolution, {
-          bindingId,
-          chatId: decision.chatId,
-          kind: "chat",
-        }),
       send: async (message) => {
         await host.chat.send(
           { bindingId, chatId: message.chatId },

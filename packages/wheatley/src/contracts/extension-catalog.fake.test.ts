@@ -100,12 +100,10 @@ describe("InMemoryExtensionCatalog", () => {
     const extensions = await catalog.createAgentExtensions(providerInput);
     const tools = extensions.tools();
 
-    expect(
-      tools.map((tool) => [tool.name, tool.source, tool.defaultAction])
-    ).toStrictEqual([
-      ["shell", "builtin", "allow"],
-      ["notes:add", "plugin", "ask"],
-      ["notes:broken", "plugin", "ask"],
+    expect(tools.map((tool) => [tool.name, tool.source])).toStrictEqual([
+      ["shell", "builtin"],
+      ["notes:add", "plugin"],
+      ["notes:broken", "plugin"],
     ]);
     expect(new Set(tools.map((tool) => tool.name)).size).toBe(tools.length);
   });

@@ -38,48 +38,20 @@ const StoredModelPickerSchema = Type.Object({
   ),
 });
 
-const StoredDeliverySchema = Type.Union([
-  Type.Object({
-    attachments: Type.Optional(Type.Array(StoredAttachmentSchema)),
-    chatId: Type.String(),
-    kind: Type.Literal("message"),
-    messageId: Type.String(),
-    modelPicker: Type.Optional(StoredModelPickerSchema),
-    runId: Type.Optional(Type.String()),
-    source: Type.Union([
-      Type.Literal("reply"),
-      Type.Literal("command"),
-      Type.Literal("trigger"),
-    ]),
-    text: Type.String(),
-  }),
-  Type.Object({
-    approvalId: Type.String(),
-    chatId: Type.String(),
-    expiresAt: Type.Union([Type.String(), Type.Null()]),
-    inputPreview: Type.String(),
-    kind: Type.Literal("approval_requested"),
-    messageId: Type.String(),
-    runId: Type.String(),
-    toolName: Type.String(),
-  }),
-  Type.Object({
-    approvalId: Type.String(),
-    chatId: Type.String(),
-    decision: Type.Union([
-      Type.Literal("allow_once"),
-      Type.Literal("allow_conversation"),
-      Type.Literal("allow_always"),
-      Type.Literal("deny"),
-      Type.Literal("timeout"),
-      Type.Literal("cancelled"),
-    ]),
-    kind: Type.Literal("approval_resolved"),
-    messageId: Type.String(),
-    reason: Type.Optional(Type.String()),
-    resolvedBy: Type.Optional(Type.String()),
-  }),
-]);
+const StoredDeliverySchema = Type.Object({
+  attachments: Type.Optional(Type.Array(StoredAttachmentSchema)),
+  chatId: Type.String(),
+  kind: Type.Literal("message"),
+  messageId: Type.String(),
+  modelPicker: Type.Optional(StoredModelPickerSchema),
+  runId: Type.Optional(Type.String()),
+  source: Type.Union([
+    Type.Literal("reply"),
+    Type.Literal("command"),
+    Type.Literal("trigger"),
+  ]),
+  text: Type.String(),
+});
 
 const storeAttachment = (attachment: Attachment): StoredAttachment =>
   attachment.kind === "bytes"
@@ -103,7 +75,7 @@ const loadAttachment = (stored: StoredAttachment): Attachment =>
 
 /** Serializes a `Delivery` for the outbox. Attachment bytes round-trip through base64. */
 export const encodeDelivery = (delivery: Delivery): string => {
-  if (delivery.kind !== "message" || delivery.attachments === undefined) {
+  if (delivery.attachments === undefined) {
     return JSON.stringify(delivery);
   }
 
@@ -119,10 +91,6 @@ export const decodeDelivery = (json: string): Delivery => {
 
   if (!Value.Check(StoredDeliverySchema, value)) {
     throw new TypeError("Stored delivery is invalid");
-  }
-
-  if (value.kind !== "message") {
-    return value;
   }
 
   const { attachments, ...message } = value;

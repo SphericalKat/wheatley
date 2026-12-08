@@ -234,7 +234,6 @@ const STATE_COLORS = new Map<string, BadgeColor>([
   ["running", "green"],
   ["starting", "amber"],
   ["stopped", "zinc"],
-  ["waiting_approval", "amber"],
 ]);
 
 /** A badge for an Agent, extension, or Run state. */

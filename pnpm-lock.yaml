@@ -358,6 +358,9 @@ importers:
       marked:
         specifier: 18.3.0
         version: 18.3.0
+      psychoscript:
+        specifier: ^0.14.4
+        version: 0.14.4
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -2035,6 +2038,11 @@ packages:
     resolution: {integrity: sha512-h8lQ8tacZYnR3vNQTgibj+tODHI5/+l06Au2Pcriv/Gmet0eaj4TwWH41sO9wnHDiQsEj19q0drzdWdeAHtweg==}
     engines: {node: '>=6.5'}
 
+  acorn@8.16.0:
+    resolution: {integrity: sha512-UVJyE9MttOsBQIDKw1skb9nAwQuR5wuGD3+82K6JgJlm/Y+KI92oNsMNGZCYdDsVtRHSak0pcV5Dno5+4jh9sw==}
+    engines: {node: '>=0.4.0'}
+    hasBin: true
+
   acorn@8.19.0:
     resolution: {integrity: sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==}
     engines: {node: '>=0.4.0'}
@@ -3312,6 +3320,15 @@ packages:
       kerberos: ^2.0.0
     peerDependenciesMeta:
       kerberos:
+        optional: true
+
+  psychoscript@0.14.4:
+    resolution: {integrity: sha512-0HAKW1ncILNcaBPHDjg6LKu454HUetF3n4bZi8z/LN+PGFp7eWcIuHVNQcqgb7UFwqgAOC/l1uhBBaCk23B8Bw==}
+    engines: {bun: '>=1.4', node: '>=24'}
+    peerDependencies:
+      effect: ^4.1.0
+    peerDependenciesMeta:
+      effect:
         optional: true
 
   queue-microtask@1.2.3:
@@ -5408,6 +5425,8 @@ snapshots:
     dependencies:
       event-target-shim: 5.0.1
 
+  acorn@8.16.0: {}
+
   acorn@8.19.0: {}
 
   agent-base@7.1.4: {}
@@ -6980,6 +6999,10 @@ snapshots:
       long: 5.3.2
 
   proxy-agent-negotiate@1.1.0: {}
+
+  psychoscript@0.14.4:
+    dependencies:
+      acorn: 8.16.0
 
   queue-microtask@1.2.3: {}
 

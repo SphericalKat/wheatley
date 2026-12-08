@@ -88,18 +88,8 @@ const toStoredEntry = (row: SqlRow): StoredEntry => ({
   finishedAt: optionalIntegerColumn(row, "finished_at"),
 });
 
-const previewText = (delivery: Delivery): string => {
-  if (delivery.kind === "message") {
-    return delivery.text;
-  }
-
-  return delivery.kind === "approval_requested"
-    ? `Approval requested: ${delivery.toolName}`
-    : `Approval resolved: ${delivery.decision}`;
-};
-
 const previewOf = (delivery: Delivery): string =>
-  previewText(delivery).slice(0, DELIVERY_PREVIEW_MAX_LENGTH);
+  delivery.text.slice(0, DELIVERY_PREVIEW_MAX_LENGTH);
 
 /** A failed delivery attempt, parsed from the rejection of `deliver`. Any error other than a `DeliveryError` retries. */
 interface AttemptFailure {

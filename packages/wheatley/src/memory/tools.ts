@@ -105,7 +105,6 @@ const defineTool = <Schema extends TSchema>(
   tool: MemoryTool<Schema>
 ): DefinedTool => ({
   descriptor: {
-    defaultAction: "allow",
     description: tool.description,
     inputSchema: toJsonSchema(tool.schema),
     name: canonicalToolName({ kind: "builtin" }, tool.name),

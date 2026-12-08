@@ -57,11 +57,6 @@ provider:
 agents:
   ${agent}:
     model: ${provider}/${model}
-    # Rules match canonical Tool names. The first match wins. Without a match, read_file is allowed, and
-    # write_file and shell ask for an Approval.
-    permissionPolicy:
-      - tool: read_file
-        action: allow
 `;
 
 const secretsTemplate = (

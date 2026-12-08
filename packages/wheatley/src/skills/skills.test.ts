@@ -3,21 +3,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import type {
-  AgentConfig,
-  DeploymentConfig,
-  JsonValue,
-  PermissionRule,
-} from "@wheatley-ai/protocol";
+import type { AgentConfig, JsonValue } from "@wheatley-ai/protocol";
 import type { Logger, ToolContext, ToolResult } from "@wheatley-ai/sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { InMemoryApprovalGate } from "../contracts/approval-gate.fake.js";
-import type { GatedToolCall } from "../contracts/approval-gate.js";
-import { InMemoryConfigStore } from "../contracts/config-store.fake.js";
-import { InMemoryDeliveryOutbox } from "../contracts/delivery-outbox.fake.js";
 import type { SkillProvider } from "../contracts/extension-catalog.js";
-import { InMemorySecretStore } from "../contracts/secret-store.fake.js";
 import {
   createSkillProvider,
   READ_SKILL_TOOL,
@@ -89,17 +79,6 @@ const readSkill = async (
   signal?: AbortSignal
 ): Promise<ToolResult> =>
   await provider.execute(READ_SKILL_TOOL, input, toolContext(signal));
-
-/** A Trigger-style Run call, which cannot ask for an Approval. */
-const gatedCall = (callKey: string, toolName: string): GatedToolCall => ({
-  callKey,
-  chat: null,
-  conversationId: "conversation-1",
-  input: {},
-  interactive: false,
-  runId: "run-1",
-  toolName,
-});
 
 beforeEach(async () => {
   homeDir = await mkdtemp(path.join(tmpdir(), "wheatley-skills-"));
@@ -286,7 +265,7 @@ describe("Progressive disclosure", () => {
 
     expect(provider.catalogPrompt()).toBe("- pdf: Fill and read PDF forms");
     expect(provider.tools()).toMatchObject([
-      { defaultAction: "allow", name: "read_skill", source: "builtin" },
+      { name: "read_skill", source: "builtin" },
     ]);
   });
 
@@ -374,82 +353,6 @@ describe("Progressive disclosure", () => {
     expect(results.map((result) => result.isError)).toStrictEqual(
       results.map(() => true)
     );
-  });
-});
-
-const gateFor = (
-  provider: SkillProvider,
-  policy: PermissionRule[]
-): InMemoryApprovalGate => {
-  const deploymentConfig: DeploymentConfig = {
-    agents: { home: { ...baseConfig, permissionPolicy: policy } },
-    version: 1,
-  };
-
-  const store = new InMemoryConfigStore(
-    deploymentConfig,
-    new InMemorySecretStore({})
-  );
-
-  return new InMemoryApprovalGate("home", {
-    config: store,
-    defaultAction: (toolName) =>
-      provider.tools().find((tool) => tool.name === toolName)?.defaultAction,
-    outbox: new InMemoryDeliveryOutbox("home", {
-      deliver: async () => {},
-      onDelivered: async () => {},
-    }),
-    policy,
-    secrets: store.secrets,
-    timeoutMs: null,
-    wake: async () => {},
-  });
-};
-
-const writeDeploySkill = async (): Promise<void> => {
-  await writeText(
-    sharedSkill("deploy", "SKILL.md"),
-    skillMd(
-      "deploy",
-      "Deploy the app",
-      "Run the deploy.",
-      "allowed-tools: shell notes:add\n"
-    )
-  );
-};
-
-describe("Permission Policy over allowed-tools", () => {
-  it("offers, runs, and allows no Tool that a loaded Skill lists in allowed-tools", async () => {
-    await writeDeploySkill();
-    const provider = await load();
-    const disclosure = textOf(await readSkill(provider, { name: "deploy" }));
-    const shellResult = await provider.execute("shell", {}, toolContext());
-    const gate = gateFor(provider, []);
-
-    expect(disclosure).toContain(
-      "The Permission Policy decides every Tool call."
-    );
-    expect(provider.tools().map((tool) => tool.name)).toStrictEqual([
-      "read_skill",
-    ]);
-    expect(shellResult.isError).toBe(true);
-    expect(textOf(shellResult)).toBe("Unknown Tool: shell");
-    await expect(
-      gate.check(gatedCall("c1", "read_skill"))
-    ).resolves.toMatchObject({ kind: "allow" });
-    await expect(
-      gate.check(gatedCall("c2", "notes:add"))
-    ).resolves.toMatchObject({ kind: "deny", reason: "non_interactive" });
-  });
-
-  it("lets the Permission Policy deny read_skill despite its default allow", async () => {
-    await writeDeploySkill();
-    const provider = await load();
-    const gate = gateFor(provider, [{ action: "deny", tool: "read_skill" }]);
-
-    await expect(
-      gate.check(gatedCall("c1", "read_skill"))
-    ).resolves.toMatchObject({ kind: "deny", reason: "policy" });
   });
 });
 

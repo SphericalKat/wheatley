@@ -321,10 +321,8 @@ it("fires a once Trigger that the Agent scheduled from a Chat and delivers to th
   h.llm.faux.setResponses([
     fauxAssistantMessage(
       [
-        fauxToolCall("schedule_trigger", {
-          name: "Tea",
-          prompt: "Remind the user about the tea",
-          schedule: { delay: "1s", kind: "once" },
+        fauxToolCall("execute_code", {
+          code: 'return await schedule_trigger({ name: "Tea", prompt: "Remind the user about the tea", schedule: { delay: "1s", kind: "once" } });',
         }),
       ],
       { stopReason: "toolUse" }
@@ -658,9 +656,14 @@ it("does not deliver the reply of a Trigger Run that calls suppress_delivery", a
   });
 
   h.llm.faux.setResponses([
-    fauxAssistantMessage([fauxToolCall("suppress_delivery", {})], {
-      stopReason: "toolUse",
-    }),
+    fauxAssistantMessage(
+      [
+        fauxToolCall("execute_code", {
+          code: "return await suppress_delivery();",
+        }),
+      ],
+      { stopReason: "toolUse" }
+    ),
     fauxAssistantMessage("Nothing to report"),
   ]);
 
@@ -672,8 +675,7 @@ it("does not deliver the reply of a Trigger Run that calls suppress_delivery", a
   const suppressCall = await session.waitForEvent(
     "run.toolFinished",
     (payload) =>
-      payload.runId === suppressed.runId &&
-      payload.toolName === "suppress_delivery"
+      payload.runId === suppressed.runId && payload.toolName === "execute_code"
   );
 
   expect(suppressCall.isError).toBe(false);
@@ -699,9 +701,14 @@ it("does not deliver the reply of a Trigger Run that calls suppress_delivery", a
   ]);
 
   h.llm.faux.setResponses([
-    fauxAssistantMessage([fauxToolCall("suppress_delivery", {})], {
-      stopReason: "toolUse",
-    }),
+    fauxAssistantMessage(
+      [
+        fauxToolCall("execute_code", {
+          code: "return await suppress_delivery();",
+        }),
+      ],
+      { stopReason: "toolUse" }
+    ),
     fauxAssistantMessage("Chat reply stays"),
   ]);
   await h.frontend.send(AGENT, BINDING, CHAT, "Try to stay quiet");
@@ -710,8 +717,7 @@ it("does not deliver the reply of a Trigger Run that calls suppress_delivery", a
   const chatCall = await session.waitForEvent(
     "run.toolFinished",
     (payload) =>
-      payload.toolName === "suppress_delivery" &&
-      payload.runId !== suppressed.runId
+      payload.toolName === "execute_code" && payload.runId !== suppressed.runId
   );
 
   expect(chatCall.isError).toBe(true);

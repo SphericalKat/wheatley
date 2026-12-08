@@ -10,9 +10,6 @@ import {
 import type { FauxResponseFactory, Message } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { InMemoryApprovalGate } from "../../contracts/approval-gate.fake.js";
-import { InMemoryConfigStore } from "../../contracts/config-store.fake.js";
-import { InMemoryDeliveryOutbox } from "../../contracts/delivery-outbox.fake.js";
 import type { OutboxItem } from "../../contracts/delivery-outbox.js";
 import { InMemoryMemoryStore } from "../../contracts/memory-store.fake.js";
 import { systemClock } from "../../contracts/module.js";
@@ -55,7 +52,6 @@ const openAgent = async (
     clock: systemClock,
     config: {
       model: `${FAKE_PROVIDER}/${llm.modelId}`,
-      permissionPolicy: [{ action: "allow", tool: "*" }],
     },
     events,
     extensions: builtinCatalog(),
@@ -121,7 +117,7 @@ afterEach(async () => {
 });
 
 describe("Agent", () => {
-  it("answers a CLI Chat message after it runs read_file, write_file, and shell", async () => {
+  it("answers a CLI Chat message after it runs read_file, write_file, and shell via Psychoscript codemode", async () => {
     const agent = await openAgent();
 
     try {
@@ -132,9 +128,14 @@ describe("Agent", () => {
       llm.faux.setResponses([
         fauxAssistantMessage(
           [
-            fauxToolCall("read_file", { path: "in.txt" }),
-            fauxToolCall("write_file", { content: "copied", path: "out.txt" }),
-            fauxToolCall("shell", { command: "echo shell-ran" }),
+            fauxToolCall("execute_code", {
+              code: [
+                'const content = await read_file({ path: "in.txt" });',
+                'await write_file({ content: "copied", path: "out.txt" });',
+                'const out = await shell({ command: "echo shell-ran" });',
+                "return { content, out };",
+              ].join("\n"),
+            }),
           ],
           { stopReason: "toolUse" }
         ),
@@ -168,148 +169,13 @@ describe("Agent", () => {
         events
           .of("run.toolFinished")
           .map(({ toolName, isError }) => [toolName, isError])
-      ).toStrictEqual([
-        ["read_file", false],
-        ["write_file", false],
-        ["shell", false],
-      ]);
+      ).toStrictEqual([["execute_code", false]]);
       await expect(
         readFile(
           path.join(home.dir, "agents", "home", WORKSPACE_DIR, "out.txt"),
           "utf-8"
         )
       ).resolves.toBe("copied");
-    } finally {
-      await agent.close();
-    }
-  });
-  it("parks an ask Tool until the Approval is decided, then runs it", async () => {
-    const configStore = new InMemoryConfigStore({
-      agents: { home: { model: `${FAKE_PROVIDER}/${llm.modelId}` } },
-      version: 1,
-    });
-
-    const outbox = new InMemoryDeliveryOutbox("home", {
-      deliver: async () => {
-        await Promise.resolve();
-      },
-      onDelivered: async () => {
-        await Promise.resolve();
-      },
-    });
-
-    let gate: InMemoryApprovalGate | undefined;
-
-    const agent = await openAgent({
-      approvals: (host) => {
-        gate = new InMemoryApprovalGate(
-          host.agentName,
-          {
-            ...host,
-            config: configStore,
-            outbox,
-            secrets: new InMemorySecretStore(),
-          },
-          { clock: host.clock, events: host.events }
-        );
-
-        return gate;
-      },
-      config: { model: `${FAKE_PROVIDER}/${llm.modelId}` },
-    });
-
-    try {
-      llm.faux.setResponses([
-        fauxAssistantMessage(
-          fauxToolCall("shell", { command: "echo approved > approved.txt" }),
-          {
-            stopReason: "toolUse",
-          }
-        ),
-        fauxAssistantMessage("Ran it"),
-      ]);
-
-      const sent = await agent.send(CLI_CHAT, {
-        interactive: true,
-        text: "Run the command",
-      });
-
-      await vi.waitFor(() => {
-        expect(events.of("approval.requested")).toHaveLength(1);
-      });
-
-      const [requested] = events.of("approval.requested");
-
-      expect(requested?.approval).toMatchObject({
-        runId: sent.runId,
-        toolName: "shell",
-      });
-      expect(agent.getRun(sent.runId).run.status).toBe("waiting_approval");
-
-      await expect(
-        gate?.decide(
-          requested?.approval.approvalId ?? "",
-          { decision: "allow_once" },
-          { kind: "operator" }
-        )
-      ).resolves.toBe(true);
-      await vi.waitFor(() => {
-        expect(events.of("run.finished")).toHaveLength(1);
-      });
-
-      expect(agent.getRun(sent.runId).run.status).toBe("completed");
-      expect(
-        agent.getRun(sent.runId).timeline.map((item) => item.kind)
-      ).toStrictEqual([
-        "user_message",
-        "approval",
-        "tool_call",
-        "assistant_text",
-      ]);
-      await expect(
-        readFile(
-          path.join(home.dir, "agents", "home", WORKSPACE_DIR, "approved.txt"),
-          "utf-8"
-        )
-      ).resolves.toBe("approved\n");
-    } finally {
-      await agent.close();
-    }
-  });
-
-  it("denies an ask Tool without an Approval gate and lets the model continue", async () => {
-    const agent = await openAgent({
-      config: { model: `${FAKE_PROVIDER}/${llm.modelId}` },
-    });
-
-    try {
-      llm.faux.setResponses([
-        fauxAssistantMessage(
-          fauxToolCall("shell", { command: "touch denied.txt" }),
-          { stopReason: "toolUse" }
-        ),
-        (context) => {
-          const result = context.messages.findLast(
-            (message) => message.role === "toolResult"
-          );
-
-          return fauxAssistantMessage(
-            result?.role === "toolResult" && result.isError
-              ? "It was denied"
-              : "It ran"
-          );
-        },
-      ]);
-
-      await agent.send(CLI_CHAT, { interactive: true, text: "Touch a file" });
-      await vi.waitFor(() => {
-        expect(events.of("run.finished")).toHaveLength(1);
-      });
-
-      expect(events.of("chat.message").at(-1)?.message.text).toBe(
-        "It was denied"
-      );
-      expect(events.of("run.toolStarted")).toHaveLength(0);
     } finally {
       await agent.close();
     }
@@ -627,7 +493,9 @@ describe("Agent", () => {
 
       if (last?.role === "user" && messageText(last) === FLUSH_PROMPT) {
         return fauxAssistantMessage(
-          fauxToolCall("write_file", { content: "fact", path: "saved.md" }),
+          fauxToolCall("execute_code", {
+            code: 'await write_file({ content: "fact", path: "saved.md" });',
+          }),
           { stopReason: "toolUse" }
         );
       }
@@ -842,7 +710,6 @@ describe("Agent", () => {
     const second = await openAgent({
       config: {
         model: "next-provider/next-1",
-        permissionPolicy: [{ action: "allow", tool: "*" }],
       },
       models,
     });
