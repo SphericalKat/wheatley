@@ -305,8 +305,8 @@ importers:
   packages/wheatley:
     dependencies:
       '@babel/code-frame':
-        specifier: 8.0.6
-        version: 8.0.6
+        specifier: 8.1.5
+        version: 8.1.5
       '@earendil-works/chord':
         specifier: 1.8.0
         version: 1.8.0(react@19.3.1)(ws@8.23.1)
@@ -628,8 +628,8 @@ packages:
     resolution: {integrity: sha512-sl4Bm6yiMNYrZKkqqDFWN0UfnWhlS8ivKxrYl+6t0gCLrqr8y3B2IqZZbFRkfaVVp7C/baApyh71P+LeE1A2sQ==}
     engines: {node: '>=18.0.0'}
 
-  '@babel/code-frame@8.0.6':
-    resolution: {integrity: sha512-uMHhvmDmwFiLuiozaoRYTZHqMFuu3fem/X9JY78lohAuLoh8LSGGC8JqUzo2cVuBsBxkjMZNk56CE7ock8Xxkw==}
+  '@babel/code-frame@8.1.5':
+    resolution: {integrity: sha512-17l1zOyhEd2QopJWkvr3vhg0r5ocqchm3vGfSYx2ehswZe3TWPwggvv/5YymwNWi5ZXwq/9R/PisbCtQDY9v+A==}
     engines: {node: ^22.18.0 || >=24.11.0}
 
   '@babel/helper-string-parser@7.29.15':
@@ -640,8 +640,8 @@ packages:
     resolution: {integrity: sha512-qehxGkRj55h/ff8EMaJ+cYhyaKlHIxqYDn682wQD7RNp9UujOQsHog2uS0r2vzr4pW+sXf90NeeayjcNaX3fFg==}
     engines: {node: '>=6.9.0'}
 
-  '@babel/helper-validator-identifier@8.0.6':
-    resolution: {integrity: sha512-HYx0YmuchRxRSpnjvcNffnPS8DCauKNmnumIuHG3jnQAVewRA7kfJGwF13ayEpSZs7s4R/oBH4eppuXcAQd5JQ==}
+  '@babel/helper-validator-identifier@8.1.5':
+    resolution: {integrity: sha512-NRlPW1cWEuh3BRjDsro0vFFjKyqRKP4Xkan1CDcYu5igr4mXgnQ3xjWRTBl7gXyEX3UUvZl1MBbPPdqsTvPflg==}
     engines: {node: ^22.18.0 || >=24.11.0}
 
   '@babel/parser@7.29.15':
@@ -4323,16 +4323,16 @@ snapshots:
 
   '@aws/lambda-invoke-store@0.3.0': {}
 
-  '@babel/code-frame@8.0.6':
+  '@babel/code-frame@8.1.5':
     dependencies:
-      '@babel/helper-validator-identifier': 8.0.6
+      '@babel/helper-validator-identifier': 8.1.5
       js-tokens: 10.0.1
 
   '@babel/helper-string-parser@7.29.15': {}
 
   '@babel/helper-validator-identifier@7.29.7': {}
 
-  '@babel/helper-validator-identifier@8.0.6': {}
+  '@babel/helper-validator-identifier@8.1.5': {}
 
   '@babel/parser@7.29.15':
     dependencies:
