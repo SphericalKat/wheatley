@@ -49,7 +49,7 @@
     "semver": "7.8.6",
     "string-width": "9.0.0",
     "turndown": "7.2.5",
-    "typebox": "1.4.7",
+    "typebox": "1.4.9",
     "wrap-ansi": "10.0.2",
     "ws": "8.23.1",
     "yaml": "2.9.1"
