@@ -1,13 +1,13 @@
 ---
 title: Configuration
-description: Reference for config.yaml, secrets.yaml, permission rules, and network settings.
+description: Reference for config.yaml, secrets.yaml, code mode, and network settings.
 ---
 
 import { Aside } from "@astrojs/starlight/components";
 
 Wheatley splits its configuration into two files inside your home folder (`~/.wheatley` by default):
 
-- **`config.yaml`**: Settings for providers, assistants, chat apps, permissions, and extensions. Safe to back up or version-control because it never contains raw keys.
+- **`config.yaml`**: Settings for providers, assistants, chat apps, and extensions. Safe to back up or version-control because it never contains raw keys.
 - **`secrets.yaml`**: API keys and bot tokens, stored with owner-only file permissions (`0600`).
 
 Inside `config.yaml`, secrets are referenced by name (`{ secret: "ANTHROPIC_API_KEY" }`). An environment variable with the same name overrides `secrets.yaml`.
@@ -42,45 +42,23 @@ providers:
 agents:
   default:
     instructions: Keep replies concise and helpful.
-    approvalTimeout: 15m
     model:
       provider: anthropic
       id: claude-sonnet-5-5
       thinking: medium
 ```
 
-## Controlling what your assistant can do (`permissionPolicy`)
+## Tools and code mode
 
-Each assistant has a `permissionPolicy` list that sets tools to `allow` (run automatically), `ask` (wait for your approval), or `deny` (block).
+Assistants run tools without asking for approval, so connect only MCP servers and plugins that you trust. Built-in file tools and `shell` run inside `agents/<name>/workspace`.
 
-Rules are checked from top to bottom, and the **first match wins**. Use `*` as a wildcard (for example `mcp:filesystem:*`).
+By default, each assistant also gets code mode: an `execute_code` tool that runs a JavaScript program in a Psychoscript VM, and the program can call the assistant's other tools. Set `codemode: false` on an assistant to turn it off:
 
 ```yaml
 agents:
   default:
-    permissionPolicy:
-      - tool: read_file
-        action: allow
-      - tool: shell
-        action: deny
-      - tool: "mcp:filesystem:*"
-        action: ask
+    codemode: false
 ```
-
-### Default actions when no rule matches
-
-| Tool | Default behavior |
-| --- | --- |
-| `read_file` | `allow` (runs inside `agents/<name>/workspace`) |
-| `write_file`, `shell` | `ask` (runs inside `agents/<name>/workspace`) |
-| `memory_search`, `memory_read`, `memory_write`, `memory_delete` | `allow` |
-| `schedule_trigger`, `list_triggers`, `cancel_trigger` | `allow` |
-| Plugin tools (`<plugin>:<tool>`) | `ask` |
-| MCP server tools (`mcp:<server>:<tool>`) | `ask` |
-
-### Approval timeout
-
-When an assistant asks for permission to run a tool, it waits **15 minutes** (`15m`) by default before timing out. Set `approvalTimeout` on an assistant to change that window (for example `30m`), or `approvalTimeout: null` to wait indefinitely.
 
 ## Network listeners
 

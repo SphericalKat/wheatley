@@ -1,6 +1,6 @@
 # Wheatley
 
-Wheatley is a self-hosted, always-on personal AI assistant written in TypeScript. One Deployment hosts one or more Agents. Each Agent has its own model, Permission Policy, Memory, Triggers, and Conversations. You talk to an Agent from the CLI or from the web dashboard.
+Wheatley is a self-hosted, always-on personal AI assistant written in TypeScript. One Deployment hosts one or more Agents. Each Agent has its own model, Memory, Triggers, and Conversations. You talk to an Agent from the CLI or from the web dashboard.
 
 ![Wheatley CLI thinking demo](docs/assets/wheatley-thinking.gif)
 
@@ -10,7 +10,7 @@ Wheatley is a self-hosted, always-on personal AI assistant written in TypeScript
 - [Install](#install)
 - [Quick start](#quick-start)
 - [Configuration](#configuration)
-- [Chat and Approvals](#chat-and-approvals)
+- [Chat](#chat)
 - [Dashboard](#dashboard)
 - [Triggers and webhooks](#triggers-and-webhooks)
 - [Memory](#memory)
@@ -346,33 +346,19 @@ agents:
     model: openai/gpt-5.4-mini
 ```
 
-### Permission Policy
+### Tools and Code Mode
 
-The `permissionPolicy` of an Agent is an ordered list of rules. Each rule names a Tool and an action: `allow`, `ask`, or `deny`. The first matching rule wins. A `*` in the Tool name matches any text.
+Tools run without an Approval. Wheatley has no Permission Policy. Every Tool that an Agent offers runs when the model calls it, so connect only MCP Servers and Plugins that you trust.
+
+The built-in file Tools and `shell` work in the folder `agents/<name>/workspace`.
+
+By default, an Agent also gets Psychoscript Code Mode: the `execute_code` Tool runs a JavaScript program in a Psychoscript VM, and the program can call the other Tools of the Agent. To turn it off for an Agent, set `codemode: false`:
 
 ```yaml
 agents:
   default:
-    permissionPolicy:
-      - tool: read_file
-        action: allow
-      - tool: shell
-        action: deny
+    codemode: false
 ```
-
-Without a matching rule, a Tool uses its default action:
-
-| Tool | Default action |
-| --- | --- |
-| `read_file` | `allow` |
-| `write_file`, `shell` | `ask` |
-| `memory_search`, `memory_read`, `memory_write`, `memory_delete` | `allow` |
-| `schedule_trigger`, `list_triggers`, `cancel_trigger` | `allow` |
-| MCP Server Tools (`mcp:<server>:<tool>`) | `ask` |
-
-The Tools work in the folder `agents/<name>/workspace`.
-
-An Approval waits 15 minutes by default. To change this time, set `approvalTimeout`, for example `30m`. To wait without a limit, set `approvalTimeout: null`.
 
 ### Webhooks
 
@@ -386,9 +372,9 @@ webhooks:
 
 The default host is `127.0.0.1`, and the default port is `8788`.
 
-## Chat and Approvals
+## Chat
 
-`wheatley ask "<prompt>"` sends one prompt and prints the reply. `ask` also reads the prompt from standard input. If standard input is not a terminal, `ask` denies each Tool call that needs an Approval.
+`wheatley ask "<prompt>"` sends one prompt and prints the reply. `ask` also reads the prompt from standard input.
 
 `wheatley` (or `wheatley chat`) opens the CLI Chat of an Agent. The dashboard shows the same Chat. If the Deployment has more than one Agent and none has the name `default`, pass `--agent <name>`. Type `/exit` or press `Ctrl+D` to end the Chat.
 
@@ -401,9 +387,8 @@ In a terminal, `wheatley` opens a full-screen chat:
 - Each Tool call shows as one row with its input, the result, and the time it took. A failed call also shows the start of its output.
 - A line after each reply shows the time, the Tool calls, the tokens, and the cost.
 - A spinner shows while a Run works. During a Tool call, it shows the Tool. Between Tool calls, it shows short lines in Wheatley's voice.
-- An Approval opens a panel. Choose with the arrows and Enter, a number, or the letters `o`, `c`, `a`, and `d`. `d` asks for a reason. `Esc` denies.
 - The status bar shows the Agent, the model, the tokens and cost of the session, and the keys for the current state.
-- When a Run takes 10 seconds or more, or needs an Approval, the terminal gets a notification and a bell.
+- When a Run takes 10 seconds or more, the terminal gets a notification and a bell.
 - When the chat ends, it prints the duration, Runs, tokens, and cost of the session.
 
 Input:
@@ -435,13 +420,6 @@ These commands work in a Chat:
 | `/exit` | End the Chat. |
 
 `/model` without an argument lists the models of every provider with a credential, grouped by provider, and marks the current model. `/model <id>` and `/model <provider>/<id>` switch the model.
-
-If a Tool needs an Approval, the Chat shows the Tool name and its input. Answer with one of these values:
-
-- `o`: allow this call once.
-- `c`: allow this Tool for the rest of this Conversation.
-- `a`: allow this Tool always. Wheatley adds an `allow` rule to the top of the `permissionPolicy` in `config.yaml`.
-- `d <reason>`: deny this call. The Agent receives the reason.
 
 ## Dashboard
 
