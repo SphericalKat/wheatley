@@ -7,7 +7,7 @@ import { Steps, TabItem, Tabs } from "@astrojs/starlight/components";
 
 Out of the box, each Wheatley assistant can read and write files in its workspace, run shell commands, manage its memory, and schedule reminders. To add more capabilities, you can connect **MCP servers**, drop in **Markdown skills**, or write a **TypeScript plugin**.
 
-Each assistant loads its own extensions independently. If one extension fails to start, the assistant keeps running and reports the error in `wheatley status` and the dashboard. All MCP and plugin tools require your approval by default until you allow them in [permissionPolicy](/wheatley/reference/configuration/#controlling-what-your-assistant-can-do-permissionpolicy).
+Each assistant loads its own extensions independently. If one extension fails to start, the assistant keeps running and reports the error in `wheatley status` and the dashboard. MCP and plugin tools run without an approval step, so connect only extensions that you trust.
 
 ## Connect an MCP server
 
