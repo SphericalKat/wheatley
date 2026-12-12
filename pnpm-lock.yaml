@@ -329,8 +329,8 @@ importers:
         specifier: 3.2.0
         version: 3.2.0(undici@8.13.1)
       '@slack/web-api':
-        specifier: 8.5.0
-        version: 8.5.0
+        specifier: 8.8.0
+        version: 8.8.0
       commander:
         specifier: 15.1.0
         version: 15.1.0
@@ -1629,12 +1629,12 @@ packages:
     peerDependencies:
       undici: ^7.0.0 || ^8.0.0
 
-  '@slack/types@3.3.1':
-    resolution: {integrity: sha512-F4JJd1SY5Nro1O6O4izMrBv0/IOpr+a8GGewr23tnP8zO1t9mWFLBjpNPv6nxuxhhw4JVRM9CPltBnLkZj7Ucw==}
+  '@slack/types@3.4.0':
+    resolution: {integrity: sha512-DAsNSfq7lroDZtzouHvRdr+X+j92bDAXdaHPlF+aw/+JVZdWeoGUntSXnvIbc3xZwTj9yjMvmrV5bbeRdZWmHg==}
     engines: {node: '>= 20', npm: '>=9.6.4'}
 
-  '@slack/web-api@8.5.0':
-    resolution: {integrity: sha512-mbqNGN/geNqV4j0VB8pq/HR5RA2KpvwPxuSe3Y0VZtel9b419hZNeIyEx4aluuIaxXSEhEZiFnp0QniBsk8/SA==}
+  '@slack/web-api@8.8.0':
+    resolution: {integrity: sha512-xap0oR53KAJlv5ULoa7Vye+CGUphfsISB3f5TmEuaHnFyeB/ncA+ArDKZyKLxrmSfbWRPWfRKVRlm3dWsjvZmg==}
     engines: {node: '>= 20', npm: '>=9.6.4'}
 
   '@smithy/core@3.41.1':
@@ -5097,17 +5097,17 @@ snapshots:
   '@slack/socket-mode@3.2.0(undici@8.13.1)':
     dependencies:
       '@slack/logger': 5.0.0
-      '@slack/web-api': 8.5.0
+      '@slack/web-api': 8.8.0
       '@types/node': 26.6.11
       eventemitter3: 5.0.4
       undici: 8.13.1
 
-  '@slack/types@3.3.1': {}
+  '@slack/types@3.4.0': {}
 
-  '@slack/web-api@8.5.0':
+  '@slack/web-api@8.8.0':
     dependencies:
       '@slack/logger': 5.0.0
-      '@slack/types': 3.3.1
+      '@slack/types': 3.4.0
       '@types/node': 26.6.11
       '@types/retry': 0.12.5
       eventemitter3: 5.0.4
