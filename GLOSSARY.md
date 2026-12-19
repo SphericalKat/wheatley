@@ -12,10 +12,6 @@ Wheatley is a self-hosted, always-on personal assistant that hosts one or more i
 
 **Sender**: The person who sent a message to an **Agent**, named by the frontend display name for attribution only. A **Sender** has no account, permissions, or identity in Wheatley. _Avoid_: User, principal, member, account
 
-**Permission Policy**: The rules of one **Agent** that set each tool to allow, ask, or deny. Every **Sender** of that **Agent** gets the same **Permission Policy**. _Avoid_: ACL, role, scope
-
-**Approval**: A decision by a **Sender** in the originating **Chat**, or by the **Operator**, to allow (once, for the **Conversation**, or always) or deny a tool call that the **Permission Policy** sets to ask. _Avoid_: Confirmation, consent
-
 **Frontend**: A kind of chat surface through which a **Sender** talks to an **Agent**, for example Telegram, Slack, or the CLI. _Avoid_: Channel, client, interface
 
 **Frontend Binding**: One configured **Frontend** endpoint, for example one Telegram bot token, connected to exactly one **Agent**. An **Agent** can have many **Frontend Bindings**. _Avoid_: Integration, connector, route
@@ -34,7 +30,7 @@ Wheatley is a self-hosted, always-on personal assistant that hosts one or more i
 
 **Bundled Plugin**: A **Plugin** that ships with Wheatley. An **Agent** enables it by its bare name without separate package installation. _Avoid_: Built-in plugin, core plugin, default plugin
 
-**Tool**: One callable action that an **Agent** runs during a **Run**, provided by Wheatley, a **Plugin**, or an **MCP Server**, and governed by the **Permission Policy**. _Avoid_: Action, function, command
+**Tool**: One callable action that an **Agent** runs during a **Run**, provided by Wheatley, a **Plugin**, or an **MCP Server**. _Avoid_: Action, function, command
 
 **MCP Server**: An external tool provider connected to one **Agent** over the Model Context Protocol. _Avoid_: Integration, connector, tool host
 
