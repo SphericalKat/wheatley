@@ -280,8 +280,8 @@ importers:
         specifier: 7.2.5
         version: 7.2.5
       typebox:
-        specifier: 1.4.7
-        version: 1.4.7
+        specifier: 1.4.12
+        version: 1.4.12
     devDependencies:
       '@types/turndown':
         specifier: 5.0.6
@@ -293,8 +293,8 @@ importers:
   packages/protocol:
     dependencies:
       typebox:
-        specifier: 1.4.7
-        version: 1.4.7
+        specifier: 1.4.12
+        version: 1.4.12
 
   packages/sdk:
     devDependencies:
@@ -374,8 +374,8 @@ importers:
         specifier: 7.2.5
         version: 7.2.5
       typebox:
-        specifier: 1.4.7
-        version: 1.4.7
+        specifier: 1.4.12
+        version: 1.4.12
       wrap-ansi:
         specifier: 10.0.2
         version: 10.0.2
@@ -3635,8 +3635,8 @@ packages:
     resolution: {integrity: sha512-NoSdpq/WEiAg5sjmBkmV/hfxv6HJH4NqPNrqjtSO5CwRmpsDfaf4begxW34KdJykH/l1yHtwBWQkCRdoXO8mPA==}
     engines: {node: '>=20'}
 
-  typebox@1.4.7:
-    resolution: {integrity: sha512-KonYdBj3gOgG/rH96TlUs/f+eaEDqiKRW7KU4/LE/tEjEnRCcfpYLofBfHfNMBAiBosmY55e4YeCPuE+NXmJtg==}
+  typebox@1.4.12:
+    resolution: {integrity: sha512-zHVc+dPJxfHkGwU5A04vR4cVxp2VYfsKGoio2ULDfQqj3/gFqk+ywQC2LGwF9r3IRdjxdb8irqf5KT2p3vOcWA==}
 
   typescript@7.0.2:
     resolution: {integrity: sha512-8FYau96o3NKOhbjKi/qNvG/W5jhzxkbdm5sj9AbZ/5T5sWqn3hJgLfGx27sRKZWTvyzCP8dLRBTf5tBTSRVUNA==}
@@ -7389,7 +7389,7 @@ snapshots:
     dependencies:
       tagged-tag: 1.0.0
 
-  typebox@1.4.7: {}
+  typebox@1.4.12: {}
 
   typescript@7.0.2:
     optionalDependencies:
