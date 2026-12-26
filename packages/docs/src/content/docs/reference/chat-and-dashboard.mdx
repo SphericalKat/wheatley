@@ -1,11 +1,11 @@
 ---
 title: CLI chat and dashboard
-description: Use wheatley ask, wheatley chat, tool approvals, and the local web dashboard.
+description: Use wheatley ask, wheatley chat, and the local web dashboard.
 ---
 
 import { Aside } from "@astrojs/starlight/components";
 
-You can talk to your Wheatley assistants from the command line or from your browser — both stay in sync with the same conversations and approvals.
+You can talk to your Wheatley assistants from the command line or from your browser — both stay in sync with the same conversations.
 
 If no local daemon listens on the Unix socket and `--url` is not set, `wheatley`, `wheatley chat`, and `wheatley ask` start a temporary in-process daemon for that session and stop it on exit. If a daemon is already running, they attach to it and leave it running on exit.
 
@@ -23,10 +23,6 @@ You can also pipe input into `wheatley ask`:
 git diff | wheatley ask "Explain these changes in three bullet points"
 ```
 
-<Aside type="note">
-  When input is piped (not an interactive terminal), `wheatley ask` automatically denies any tool call that requires manual approval so scripts never hang waiting for a prompt.
-</Aside>
-
 ## Interactive terminal chat (`wheatley` / `wheatley chat`)
 
 Run `wheatley` (or `wheatley chat`) to open the full-screen terminal interface:
@@ -34,7 +30,7 @@ Run `wheatley` (or `wheatley chat`) to open the full-screen terminal interface:
 - Replies stream live with formatted Markdown and word-wrapped code blocks.
 - Tool calls appear inline with their input, result, and duration.
 - When the chat opens, it shows up to the last 50 messages of your current conversation. A notice tells you when earlier messages exist.
-- When a run takes 10 seconds or longer, or pauses for your approval, your terminal receives a notification bell.
+- When a run takes 10 seconds or longer, your terminal receives a notification bell.
 
 If you pipe input into `wheatley chat`, it switches automatically to a plain line-by-line mode.
 
@@ -64,20 +60,11 @@ Type `/` to open the interactive command menu:
 - Press `Esc` to close the menu or interrupt a running reply. Press `Esc` twice to clear the input line.
 - Press `Ctrl+C` to clear the line, stop a run, or exit on a second press. `Ctrl+D` exits on an empty line.
 
-## Approving sensitive actions
-
-When an assistant wants to run a tool whose rule is `ask` (such as `shell` or `write_file`), Wheatley pauses and shows you the exact tool name and arguments. Choose one of four responses:
-
-- **`o` (once)**: Allow this single tool call.
-- **`c` (conversation)**: Allow this tool for the rest of the current conversation.
-- **`a` (always)**: Allow this tool permanently (adds an `allow` rule to the top of `permissionPolicy` in `config.yaml`).
-- **`d <reason>` (deny)**: Deny the call and tell your assistant why (or press `Esc` to deny without a reason).
-
 ## Web dashboard
 
 Open `http://127.0.0.1:7420/` in your browser while the daemon is running.
 
-- **Deployment views**: Overview, Inbox (pending approvals), Logs, and Secrets.
+- **Deployment views**: Overview, Inbox (failed deliveries), Logs, and Secrets.
 - **Per-assistant views**: Chat, Runs, Memory, Triggers and Extensions, and Config.
 
 <Aside type="caution" title="Keep the dashboard local">
